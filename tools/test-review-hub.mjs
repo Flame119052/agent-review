@@ -16,7 +16,7 @@ const target = { repo, defaultBranch: 'trunk' };
 const root = `repos/${repo}`;
 const event = { client_payload: { repository: repo, issue_number: 7, comment_id: 123,
   body: '@review pr machine=github', private: false, author: 'someone-else' } };
-const validTag = '@review pr provider=codex model=gpt-6.1-sol author=none';
+const validTag = '@review pr provider=codex model=gpt-6.2-sol author=none';
 const comment = (body = validTag) => ({
   id: 123, body, updated_at: new Date(now).toISOString(),
   issue_url: `https://api.github.com/${root}/issues/7`, user: { login: 'owner', id: 12 },
@@ -59,7 +59,7 @@ function usage(machine, minutes) {
 test('both tags authorize a public review using the live comment', () => {
   for (const tag of ['@review', '@tess-review']) {
     const mock = fixture({ message: comment(validTag.replace('@review', tag)) });
-    assert.equal(parseRequest(validTag.replace('@review', tag)).model, 'gpt-6.1-sol');
+    assert.equal(parseRequest(validTag.replace('@review', tag)).model, 'gpt-6.2-sol');
     assert.equal(runGate(event, env, mock).allowed, 'true');
     assert.equal(mock.calls[1], `${root}/issues/comments/123`);
     assert.deepEqual(mock.posted, []);
@@ -153,17 +153,17 @@ test('private automatic routing uses Mac, Omarchy, VPS, then the offline refusal
 
 test('default branch config supports a legacy catalog, restrictions, caps and path overrides', () => {
   const defaults = readReviewConfig(target, fixture().api);
-  assert.ok(defaults.allowed.codex.includes('gpt-6.1-sol'));
+  assert.ok(defaults.allowed.codex.includes('gpt-6.2-sol'));
   assert.equal(tierForPaths(['README.md'], defaults), 'docs');
   assert.equal(tierForPaths(['installer/updater.sh'], defaults), 'normal');
   assert.equal(tierForPaths(['security/README.md'], defaults), 'sensitive');
   const custom = fixture({ config: { sensitivePaths: ['pkg/*/policy/**'], docsOnlyExtensions: ['.txt'],
-    models: { codex: ['gpt-6.1-sol', 'unlisted-endpoint'] }, caps: { timeout_s: 360 } } });
+    models: { codex: ['gpt-6.2-sol', 'unlisted-endpoint'] }, caps: { timeout_s: 360 } } });
   const rules = readReviewConfig(target, custom.api);
   assert.equal(tierForPaths(['pkg/a/policy/readme.txt'], rules), 'sensitive');
   assert.equal(tierForPaths(['help.txt'], rules), 'docs');
   assert.equal(tierForPaths(['README.md'], rules), 'normal');
-  assert.deepEqual(rules.allowed.codex, ['gpt-6.1-sol']);
+  assert.deepEqual(rules.allowed.codex, ['gpt-6.2-sol']);
   assert.equal(rules.caps.timeout_s, 360);
   assert.equal(rules.caps.codex.max_tokens, defaults.caps.codex.max_tokens);
   assert.equal(custom.calls.length, 1);

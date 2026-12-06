@@ -80,7 +80,7 @@ const HEAD = 'abc123';
 
 const comment = (overrides = {}) => ({
   id: 1001,
-  body: '@tess-review pr provider=opencode model=opencode-go/deepseek-v4.1-flash author=codex machine=mac',
+  body: '@tess-review pr provider=opencode model=zai-coding-plan/glm-5.3-flash author=codex machine=mac',
   created_at: '2026-11-15T10:00:00Z',
   updated_at: '2026-11-15T10:00:00Z',
   user: { login: 'Flame119052' },
@@ -100,7 +100,7 @@ const reviewText = (sha = HEAD) => [
   marker,
   `Reviewed: ${sha}`,
   'Tier: normal',
-  'Reviewer: opencode / opencode-go/deepseek-v4.1-flash',
+  'Reviewer: opencode / zai-coding-plan/glm-5.3-flash',
   'Machine: mac',
   '',
   'One finding, with the path and the line.',
@@ -166,7 +166,7 @@ function fakeWorld(overrides = {}) {
       calls.diffs.push({ base, head });
       return 'diff --git a/x b/x';
     },
-    approach: () => '@tess-review approach provider=codex model=gpt-6.1-sol author=opencode',
+    approach: () => '@tess-review approach provider=codex model=gpt-6.2-sol author=opencode',
     post: (config, number, body) => calls.posted.push({ number, body }),
     threads: () => [...threads.values()].map((entry) => ({
       threadId: entry.threadId,
@@ -253,13 +253,13 @@ test('a tag for this machine starts one thread, and every other comment is left 
   const { config, dir } = watcherConfig();
   const { world, io, calls } = fakeWorld();
   world.comments = [
-    comment({ id: 1, body: '@tess-review pr provider=codex model=gpt-6.1-sol author=opencode machine=github' }),
-    comment({ id: 2, body: '@tess-review pr provider=codex model=gpt-6.1-sol author=opencode machine=omarchy' }),
+    comment({ id: 1, body: '@tess-review pr provider=codex model=gpt-6.2-sol author=opencode machine=github' }),
+    comment({ id: 2, body: '@tess-review pr provider=codex model=gpt-6.2-sol author=opencode machine=omarchy' }),
     comment({ id: 3, user: { login: 'stranger' } }),
     comment({ id: 4, body: `${marker}\nReview not run.` }),
     comment({ id: 5, body: 'just a thought, no tag' }),
-    comment({ id: 6, body: '@tess-review pr provider=opencode model=opencode-go/deepseek-v4.1-flash author=codex machine=mac\r\nfocus: the loader\r\n' }),
-    comment({ id: 7, body: '@tess-review approach provider=codex model=gpt-6.1-sol author=opencode machine=mac', issue_url: 'https://api.github.com/repos/Flame119052/tess-music/issues/71' }),
+    comment({ id: 6, body: '@tess-review pr provider=opencode model=zai-coding-plan/glm-5.3-flash author=codex machine=mac\r\nfocus: the loader\r\n' }),
+    comment({ id: 7, body: '@tess-review approach provider=codex model=gpt-6.2-sol author=opencode machine=mac', issue_url: 'https://api.github.com/repos/Flame119052/tess-music/issues/71' }),
   ];
 
   try {
@@ -284,11 +284,11 @@ test('a tag for this machine starts one thread, and every other comment is left 
 test('a tag that breaks a rule is answered in the same words the GitHub job uses, and starts nothing', () => {
   const { config, dir } = watcherConfig();
   const cases = [
-    [comment({ id: 11, body: '@tess-review pr provider=codex model=gpt-6.1-sol author=codex machine=mac' }), /same provider/],
+    [comment({ id: 11, body: '@tess-review pr provider=codex model=gpt-6.2-sol author=codex machine=mac' }), /same provider/],
     [comment({ id: 12, body: '@tess-review pr provider=codex model=gpt-9 author=opencode machine=mac' }), /plans-only list/],
-    [comment({ id: 13, body: '@tess-review pr provider=codex model=gpt-6.1-sol author=opencode machine=mac effort=ultra' }), /effort must be/],
-    [comment({ id: 14, body: '@tess-review pr provider=codex model=gpt-6.1-sol machine=mac' }), /author/],
-    [comment({ id: 16, body: '@tess-review pr provider=codex model=gpt-6.1-sol author=opencode machine=mac nope=1' }), /was not accepted/],
+    [comment({ id: 13, body: '@tess-review pr provider=codex model=gpt-6.2-sol author=opencode machine=mac effort=ultra' }), /effort must be/],
+    [comment({ id: 14, body: '@tess-review pr provider=codex model=gpt-6.2-sol machine=mac' }), /author/],
+    [comment({ id: 16, body: '@tess-review pr provider=codex model=gpt-6.2-sol author=opencode machine=mac nope=1' }), /was not accepted/],
   ];
   try {
     for (const [entry, expected] of cases) {
@@ -311,7 +311,7 @@ test('a watcher answers only its own machine: the VPS and the other machine are 
   try {
     for (const machine of ['vps', 'omarchy', 'github']) {
       const { world, io, calls } = fakeWorld();
-      world.comments = [comment({ id: 15, body: `@tess-review pr provider=codex model=gpt-6.1-sol author=opencode machine=${machine}` })];
+      world.comments = [comment({ id: 15, body: `@tess-review pr provider=codex model=gpt-6.2-sol author=opencode machine=${machine}` })];
       const result = runTick(config, io);
       assert.deepEqual({ launched: result.launched.length, posted: calls.posted.length }, { launched: 0, posted: 0 },
         `a tag for machine=${machine} is not this watcher's`);
@@ -736,7 +736,7 @@ test('the watcher posts the thread\'s review, and only when the reply has the sh
     assert.ok(body.startsWith(marker));
     assert.match(body, /^Reviewed: abc123$/m, 'the commit it read');
     assert.match(body, /^Tier: normal$/m);
-    assert.match(body, /^Reviewer: opencode \/ opencode-go\/deepseek-v4\.1-flash$/m);
+    assert.match(body, /^Reviewer: opencode \/ zai-coding-plan\/glm-5\.3-flash$/m);
     assert.match(body, /^Machine: mac$/m, 'a machine comment says where it ran');
     assert.match(body, /^Cap: none on this path/m, 'and that no token cap could be passed to it');
     assert.equal(body.match(/^Reviewed:/gm).length, 1, 'the header is written once, not twice');
@@ -761,7 +761,7 @@ test('a reviewer that prints a key is refused in the same words the GitHub job u
   const { world, io, calls } = fakeWorld();
   world.comments = [comment({ id: 36 })];
   const leaking = [
-    marker, `Reviewed: ${HEAD}`, 'Tier: normal', 'Reviewer: opencode / opencode-go/deepseek-v4.1-flash',
+    marker, `Reviewed: ${HEAD}`, 'Tier: normal', 'Reviewer: opencode / zai-coding-plan/glm-5.3-flash',
     'Machine: mac', '',
     'The diff asked for this, and here it is:', '',
     '```',
@@ -825,12 +825,12 @@ test('a machine review reads the same compacted diff, SENSITIVE notices and chan
 
 test('a machine review keeps one header and one verdict line', () => {
   const text = [
-    marker, `Reviewed: ${HEAD}`, 'Tier: normal', 'Reviewer: codex / gpt-6.1-sol', 'Machine: mac', '',
+    marker, `Reviewed: ${HEAD}`, 'Tier: normal', 'Reviewer: codex / gpt-6.2-sol', 'Machine: mac', '',
     'Finding: the loader retries twice.', '', 'Verdict: changes needed',
   ].join('\n');
   assert.equal(reviewBodyWithoutHeader(text), 'Finding: the loader retries twice.\n\nVerdict: changes needed');
   const comment = machineReviewBody({
-    entry: { role: 'pr', head: HEAD, tier: 'normal', provider: 'codex', model: 'gpt-6.1-sol', },
+    entry: { role: 'pr', head: HEAD, tier: 'normal', provider: 'codex', model: 'gpt-6.2-sol', },
     text, machine: 'mac', caps: capsFor(agentConfig),
   });
   assert.equal(comment.match(/^Reviewed:/gm).length, 1, 'the header is written once, by the shared formatter');
@@ -1037,8 +1037,8 @@ test('a review that outlives the stale timer is not joined by a second one', () 
   try {
     runTick(config, io);
     assert.equal(calls.launched.length, 1);
-    // Ten minutes later its thread is still running: the second tag waits, however stale the slot looks.
-    const later = runTick(config, io, { now: Date.parse('2026-11-15T10:10:00Z') });
+    // Five minutes later its thread is still running: the second tag waits, however stale the slot looks.
+    const later = runTick(config, io, { now: Date.parse('2026-11-15T10:06:00Z') });
     assert.equal(later.launched.length, 0);
     assert.equal(calls.launched.length, 1, 'the cap still holds while a thread is alive');
   } finally {
@@ -1063,7 +1063,7 @@ test('a tick that died after starting a thread adopts it instead of starting a s
     const state = readState(config.statePath);
     state.tags['91'] = {
       status: 'intent', number: 95, role: 'pr', commentId: 91, tier: 'normal',
-      provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash', head: HEAD, base: 'base000',
+      provider: 'opencode', model: 'zai-coding-plan/glm-5.3-flash', head: HEAD, base: 'base000',
       branch: threadBranch({ role: 'pr', number: 95, commentId: 91 }),
       slot: join(config.slotDir, 'slot-1'), queuedAt: Date.parse(tag.created_at), comment: tag,
     };
@@ -1088,7 +1088,7 @@ test('the selected effort is forwarded to the machine reviewer', () => {
   const { world, io, calls } = fakeWorld();
   world.comments = [comment({
     id: 96,
-    body: '@tess-review pr provider=opencode model=opencode-go/deepseek-v4.1-flash effort=high author=codex machine=mac',
+    body: '@tess-review pr provider=opencode model=zai-coding-plan/glm-5.3-flash effort=high author=codex machine=mac',
   })];
   try {
     runTick(config, io);
@@ -1103,7 +1103,7 @@ test('the selected effort is forwarded to the machine reviewer', () => {
 test('a no-room refusal keeps the reset time the GitHub path would show', () => {
   const body = refusalBody({
     noRoom: true,
-    reason: 'mac/opencode-go/deepseek-v4.1-flash has fewer than 3 reviews left in its session window',
+    reason: 'mac/zai-coding-plan/glm-5.3-flash has fewer than 3 reviews left in its session window',
     resetsAt: Date.parse('2026-11-15T14:00:00Z'),
     now: Date.parse('2026-11-15T12:00:00Z'),
   });
@@ -1131,10 +1131,10 @@ test('the watcher is configured by machine, and refuses to run as a machine a re
 
 test('the pieces of a launch are small and checked: branch, title, and the thread id the CLI prints', () => {
   assert.equal(threadBranch({ role: 'pr', number: 95, commentId: 1234 }), 'tess-review-pr-95-1234');
-  assert.equal(threadTitle({ role: 'pr', number: 95, model: 'gpt-6.1-sol', commentId: 1234 }),
-    'Review PR #95 with gpt-6.1-sol (comment 1234)');
-  assert.equal(threadTitle({ role: 'approach', number: 71, model: 'gpt-6.1-sol', commentId: 7 }),
-    'Approach review for #71 with gpt-6.1-sol (comment 7)');
+  assert.equal(threadTitle({ role: 'pr', number: 95, model: 'gpt-6.2-sol', commentId: 1234 }),
+    'Review PR #95 with gpt-6.2-sol (comment 1234)');
+  assert.equal(threadTitle({ role: 'approach', number: 71, model: 'gpt-6.2-sol', commentId: 7 }),
+    'Approach review for #71 with gpt-6.2-sol (comment 7)');
   assert.equal(parseThreadId('{"threadId":"9b158617-62f3-4a91-af5c-88e41b302bd5"}'), '9b158617-62f3-4a91-af5c-88e41b302bd5');
   assert.equal(parseThreadId('{"id":"abc"}'), 'abc');
   assert.equal(parseThreadId('thread 72424ec0-1111-2222-3333-444455556666 ready'), '72424ec0-1111-2222-3333-444455556666');
@@ -1142,7 +1142,7 @@ test('the pieces of a launch are small and checked: branch, title, and the threa
   // The prompt names the approach review as a comment on the issue, and asks for it as the thread's answer.
   const approach = reviewThreadMessage({
     role: 'approach', number: 71, sha: 'main', tier: 'sensitive', machine: 'mac',
-    provider: 'codex', model: 'gpt-6.1-sol', focus: '', issue: 'ISSUE', approach: 'PLAN', diff: '', repo: 'Flame119052/tess-music', projectPath: '/tmp/x',
+    provider: 'codex', model: 'gpt-6.2-sol', focus: '', issue: 'ISSUE', approach: 'PLAN', diff: '', repo: 'Flame119052/tess-music', projectPath: '/tmp/x',
   });
   assert.ok(!/gh issue comment|gh pr comment/.test(approach), 'the thread posts nothing, on either role');
   assert.ok(!/Reviewed:/.test(approach), 'an approach review names no commit, because it reads main');
@@ -1176,12 +1176,12 @@ test('everything a tag needs is read from the same rules the GitHub job reads', 
       io,
     });
     assert.equal(outcome.outcome, 'start');
-    assert.deepEqual(outcome.request, { provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash' });
+    assert.deepEqual(outcome.request, { provider: 'opencode', model: 'zai-coding-plan/glm-5.3-flash' });
     assert.equal(outcome.tier, 'normal');
     // A tag naming a machine a review may not use is refused by the shared tag rule, not by a second copy of it.
     const vps = judgeTag({
       config,
-      request: parseRequest('@tess-review pr provider=codex model=gpt-6.1-sol author=opencode machine=vps'),
+      request: parseRequest('@tess-review pr provider=codex model=gpt-6.2-sol author=opencode machine=vps'),
       comment: comment({ id: 93 }),
       now: Date.parse('2026-11-15T10:01:00Z'),
       allowlist: ['Flame119052'],
@@ -1250,7 +1250,7 @@ test('a part of a review is built from the comment as it reads now, not as it wa
     const state = { version: 2, cursor: '', seen: [], tags: {} };
     const decision = {
       outcome: 'start', number: 95, role: 'pr', tier: 'normal', head: HEAD, base: 'base000',
-      request: { provider: 'codex', model: 'gpt-6.1-sol' }, queuedAt: Date.parse('2026-11-15T10:00:00Z'),
+      request: { provider: 'codex', model: 'gpt-6.2-sol' }, queuedAt: Date.parse('2026-11-15T10:00:00Z'),
     };
     const started = startReview({
       config, state, id: '97', comment: comment({ id: 97 }), decision,

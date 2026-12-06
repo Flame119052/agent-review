@@ -342,17 +342,14 @@ test('the role pools say what may be used, not what wins, and every model is on 
     }
   }
   // Sensitive work has GLM-5.3 on the Z.ai plan, Codex sol on the ChatGPT plan, and Claude Opus to choose from.
-  for (const strong of ['zai-coding-plan/glm-5.3', 'gpt-6.1-sol', 'claude-opus-5-5']) {
+  for (const strong of ['zai-coding-plan/glm-5.3', 'gpt-6.2-sol', 'claude-opus-5-5']) {
     assert.ok(config.strong.includes(strong), `${strong} is strong`);
   }
   for (const role of ['approach', 'pr_sensitive']) {
     assert.ok(config[role].some((m) => config.strong.includes(m.model)), `${role} can use a strong model`);
   }
-  // The cheap end is still offered for ordinary work, including both GLM routes that live on separate plans.
   const normal = config.pr_normal.map((m) => `${m.provider}/${m.model}`);
-  for (const cheap of ['opencode/opencode-go/deepseek-v4.1-flash', 'opencode/zai-coding-plan/glm-5.3-flash']) {
-    assert.ok(normal.includes(cheap), `${cheap} is offered for a normal change`);
-  }
+  assert.ok(normal.includes('opencode/zai-coding-plan/glm-5.3-flash'));
   assert.ok(!normal.includes('claude/claude-opus-5-5'), 'normal work does not default to the heaviest Claude model');
 });
 
@@ -428,14 +425,14 @@ test('a tag names the reviewer, and only a hard rule can refuse it', () => {
   }
 
   // A CLI this job does not install, an effort word it does not know.
-  assert.match(requestProblem(config, { provider: 'codex', model: 'gpt-6.1-sol' }, { installed: ['claude'] }).reason, /does not install/);
+  assert.match(requestProblem(config, { provider: 'codex', model: 'gpt-6.2-sol' }, { installed: ['claude'] }).reason, /does not install/);
   assert.match(requestProblem(config, { provider: 'codex', model: 'gpt-6.1-terra', effort: 'ultra' }, {}).reason, /effort must be/);
 
   // The author's own provider, read from the pull request, is refused.
-  assert.match(requestProblem(config, { provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash' }, { author: 'opencode' }).reason, /same provider/);
+  assert.match(requestProblem(config, { provider: 'opencode', model: 'zai-coding-plan/glm-5.3-flash' }, { author: 'opencode' }).reason, /same provider/);
 
   // A window with nothing left, and a reserved one, are refusals that carry the moment there is room again.
-  const empty = requestProblem(config, { provider: 'codex', model: 'gpt-6.1-sol' }, {
+  const empty = requestProblem(config, { provider: 'codex', model: 'gpt-6.2-sol' }, {
     now,
     author: 'opencode',
     usage: { windows: [{ kind: 'weekly', usedPercent: 100, resetsAt: '2026-11-16T09:00:00Z' }] },
@@ -452,7 +449,7 @@ test('a tag names the reviewer, and only a hard rule can refuse it', () => {
   assert.equal(reserved.resetsAt, Date.parse('2026-11-17T09:00:00Z'));
 
   // A Codex login that cannot last a review is a refusal like any other.
-  assert.match(requestProblem(config, { provider: 'codex', model: 'gpt-6.1-sol' }, { credential: 'the stored Codex login expired' }).reason, /expired/);
+  assert.match(requestProblem(config, { provider: 'codex', model: 'gpt-6.2-sol' }, { credential: 'the stored Codex login expired' }).reason, /expired/);
 });
 
 test('a refusal is said in a comment, and never becomes another model', () => {
@@ -472,7 +469,7 @@ test('a refusal is said in a comment, and never becomes another model', () => {
 });
 
 test('the Codex plan login is refused when it is missing or near its expiry', () => {
-  const now = Date.parse('2026-11-15T06:00:00Z');
+  const now = Date.now();
   const jwt = (exp) => `x.${Buffer.from(JSON.stringify({ exp })).toString('base64url')}.y`;
   const login = (accessToken, accountId = 'acct-1') => JSON.stringify({
     auth_mode: 'chatgpt',
@@ -806,7 +803,7 @@ test('a prompt over 128 KiB is sent on stdin, not as an argument', async () => {
 
 test('the different-provider rule is a guard: only the tag attests the author, and text can only refuse', () => {
   const now = Date.parse('2026-11-15T06:30:00Z');
-  const deepseek = { provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash' };
+  const deepseek = { provider: 'opencode', model: 'zai-coding-plan/glm-5.3-flash' };
   const terra = { provider: 'codex', model: 'gpt-6.1-terra' };
   const reason = (request, context) => requestProblem(config, request, { now, ...context }).reason || '';
   const runs = (request, context) => Boolean(requestProblem(config, request, { now, ...context }).model);
@@ -1118,33 +1115,33 @@ test('a review is priced per model, so a cheap one can run on a nearly empty win
   const cost = (provider, model) => reviewCost({ provider, model }, caps);
   const session = (usedPercent) => ({ windows: [{ kind: 'session', usedPercent }] });
 
-  assert.equal(cost('codex', 'gpt-6.1-sol'), 7);
+  assert.equal(cost('codex', 'gpt-6.2-sol'), 7);
   assert.equal(cost('codex', 'gpt-6.1-terra'), 3);
-  assert.equal(cost('opencode', 'opencode-go/deepseek-v4.1-flash'), 0.1);
+  assert.equal(cost('opencode', 'zai-coding-plan/glm-5.3-flash'), 0.2);
   assert.equal(cost('claude', 'claude-opus-5-5'), reviewCostPercent,
     'Claude reports no quota, so it keeps the cautious 10% and the old three-review floor');
 
   // 80% of the session used leaves 20%: enough for terra (3% a review) and not for sol (7% a review).
-  assert.match(usageProblem(session(80), Date.now(), cost('codex', 'gpt-6.1-sol')), /fewer than 3 reviews left/);
+  assert.match(usageProblem(session(80), Date.now(), cost('codex', 'gpt-6.2-sol')), /fewer than 3 reviews left/);
   assert.equal(usageProblem(session(80), Date.now(), cost('codex', 'gpt-6.1-terra')), null);
   // Near-empty: only the cheapest reviewer is left, and it is still allowed to run.
-  assert.match(usageProblem(session(99.5), Date.now(), cost('codex', 'gpt-6.1-sol')), /fewer than 3 reviews left/);
-  assert.equal(usageProblem(session(99.5), Date.now(), cost('opencode', 'opencode-go/deepseek-v4.1-flash')), null);
+  assert.match(usageProblem(session(99.2), Date.now(), cost('codex', 'gpt-6.2-sol')), /fewer than 3 reviews left/);
+  assert.equal(usageProblem(session(99.2), Date.now(), cost('opencode', 'zai-coding-plan/glm-5.3-flash')), null);
 
-  // And selection uses those numbers: on 20% left the heavy Codex model is skipped by name, deepseek is kept.
+  // And selection uses those numbers: on 20% left the heavy Codex model is skipped by name, GLM Flash is kept.
   const models = [
-    { provider: 'codex', model: 'gpt-6.1-sol' },
+    { provider: 'codex', model: 'gpt-6.2-sol' },
     { provider: 'codex', model: 'gpt-6.1-terra' },
-    { provider: 'opencode', model: 'opencode-go/deepseek-v4.1-flash' },
+    { provider: 'opencode', model: 'zai-coding-plan/glm-5.3-flash' },
   ];
   const { candidates, skipped } = reviewerCandidates(models, {
     usageByProvider: { codex: session(80), opencode: session(80) },
     caps,
   });
-  assert.deepEqual(candidates.map((m) => m.model), ['gpt-6.1-terra', 'opencode-go/deepseek-v4.1-flash']);
+  assert.deepEqual(candidates.map((m) => m.model), ['gpt-6.1-terra', 'zai-coding-plan/glm-5.3-flash']);
   assert.match(skipped[0].reason, /fewer than 3 reviews left in its session window/);
   // Without the config's numbers nothing changes: the old 10% floor still applies.
-  assert.match(usageProblem(session(80), Date.now(), reviewCost({ provider: 'codex', model: 'gpt-6.1-sol' })),
+  assert.match(usageProblem(session(80), Date.now(), reviewCost({ provider: 'codex', model: 'gpt-6.2-sol' })),
     /fewer than 3 reviews left/);
 });
 
@@ -1207,7 +1204,7 @@ test('the freshest snapshot from any machine decides, and one older than half an
   // fallback reviewer runs. The comment names the machine and the age, so nobody has to guess where the numbers came from.
   // 5% left in a 5-hour window is fewer than three reviews for a 7%-a-review model, so the named model is refused and
   // the refusal carries the window that empties it.
-  const sol = { provider: 'codex', model: 'gpt-6.1-sol' };
+  const sol = { provider: 'codex', model: 'gpt-6.2-sol' };
   const refused = requestProblem(config, sol, { usage: snapshotUsage(fresh, sol), caps: capsFor(config), author: 'opencode', now });
   assert.match(refused.reason, /fewer than 3 reviews left in its session window/);
 
@@ -1367,7 +1364,7 @@ test('reader validates the allowlist schema and drops anything outside it', () =
 test('one bad window plus one good window ignores the snapshot for that provider and falls back to local usage', () => {
   const now = Date.parse('2026-11-15T04:40:00Z');
   const takenAt = new Date(now - 60000).toISOString();
-  const codexModel = { provider: 'codex', model: 'gpt-6.1-sol' };
+  const codexModel = { provider: 'codex', model: 'gpt-6.2-sol' };
   const claudeModel = { provider: 'claude', model: 'claude-sonnet-5-5' };
 
   // Mixed good + bad windows on Codex alongside a valid Claude entry: Codex fails closed while Claude stays usable.
@@ -1645,9 +1642,6 @@ const addedOpencodeModels = [
   'sarvam/gemma4',
   'sarvam/deepseekv4.1-flash-1017',
   'sarvam/sarvam-105b',
-  'opencode-go/deepseek-v4-pro',
-  'opencode-go/kimi-k3.1-pro',
-  'opencode-go/qwen4-max',
   'zai-coding-plan/glm-5.3-highspeed',
 ];
 
@@ -1659,7 +1653,9 @@ test('new OpenCode models have a cost and a share, and none of them is strong', 
     'opencode/nemotron-3.5-super-vl-free',
     'opencode/big-pickle',
   ]);
-  assert.deepEqual(config.strong, ['gpt-6.2-sol', 'zai-coding-plan/glm-5.4', 'zai-coding-plan/glm-5.3', 'gpt-6.1-sol', 'claude-opus-5-5', 'gemini-4-neon']);
+  assert.deepEqual(new Set(config.strong), new Set(['gpt-6.2-sol', 'zai-coding-plan/glm-5.4', 'zai-coding-plan/glm-5.3', 'claude-opus-5-5', 'gemini-4-neon']));
+  assert.ok(!config.allowed.codex.includes('gpt-6.1-sol'));
+  assert.ok(!config.allowed.opencode.some((id) => id.startsWith('opencode-go/')));
   for (const id of addedOpencodeModels) {
     assert.ok(config.allowed.opencode.includes(id), `${id} is allowed`);
     assert.ok(!config.strong.includes(id), `${id} is not strong`);
@@ -2463,14 +2459,14 @@ exit 99
     assert.match(weak.posted, /zai-coding-plan\/glm-5\.3/);
 
     // The author's own provider is refused, read from the tag's attestation and checked against the PR's Made by line.
-    const sameAuthor = refuse(['pr', 'normal'], '@tess-review pr provider=opencode model=opencode-go/deepseek-v4.1-flash author=opencode', {
+    const sameAuthor = refuse(['pr', 'normal'], '@tess-review pr provider=opencode model=zai-coding-plan/glm-5.3-flash author=opencode', {
       ...withNumber, GH_PR_BODY: 'Made by: DeepSeek V4.1 Flash in OpenCode',
     });
     assert.match(sameAuthor.posted, /same provider/);
 
     // This PR's own authorship shape — the template's `## Made by` heading and the sentence under it — is the case that
     // used to slip past an empty parse. It is refused now.
-    const heading = refuse(['pr', 'normal'], '@tess-review pr provider=opencode model=opencode-go/deepseek-v4.1-flash author=opencode', {
+    const heading = refuse(['pr', 'normal'], '@tess-review pr provider=opencode model=zai-coding-plan/glm-5.3-flash author=opencode', {
       ...withNumber, GH_PR_BODY: '## Made by\\n\\nDeepSeek V4.1 Flash in OpenCode\\n\\n## Checklist\\n- [x] safety',
     });
     assert.match(heading.posted, /same provider/);
@@ -2490,7 +2486,7 @@ exit 99
 
     // A GitHub read that fails leaves no body to check. That never relaxes the rule: the same-provider tag is still
     // refused, and a tag naming a different provider still runs.
-    const fetchFailedSame = refuse(['pr', 'normal'], '@tess-review pr provider=opencode model=opencode-go/deepseek-v4.1-flash author=opencode', {
+    const fetchFailedSame = refuse(['pr', 'normal'], '@tess-review pr provider=opencode model=zai-coding-plan/glm-5.3-flash author=opencode', {
       ...withNumber, GH_API_FAIL: '1',
     });
     assert.match(fetchFailedSame.posted, /same provider/);
@@ -2915,7 +2911,7 @@ exit 99
         GITHUB_EVENT_PATH: event,
         REVIEW_HEAD_SHA: 'cafebabe',
         REVIEW_PROVIDER: 'opencode',
-        REVIEW_MODEL: 'opencode-go/deepseek-v4.1-flash',
+        REVIEW_MODEL: 'zai-coding-plan/glm-5.3-flash',
         GH_TOKEN: 'x',
       },
       stdio: 'pipe',
@@ -2926,9 +2922,9 @@ exit 99
   try {
     // The second door reads the same tag the pick step did: a tag without `author=` is refused here too, and the refusal
     // names the field that is missing.
-    assert.match(run('@tess-review pr provider=opencode model=opencode-go/deepseek-v4.1-flash'), /author=/);
+    assert.match(run('@tess-review pr provider=opencode model=zai-coding-plan/glm-5.3-flash'), /author=/);
     // And the tag's own author, checked against the PR's Made by line, refuses this provider.
-    assert.match(run('@tess-review pr provider=opencode model=opencode-go/deepseek-v4.1-flash author=opencode'), /same provider/);
+    assert.match(run('@tess-review pr provider=opencode model=zai-coding-plan/glm-5.3-flash author=opencode'), /same provider/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -3344,19 +3340,19 @@ test('a tag may choose a machine, and only the machines a review can run on', ()
 });
 
 test('a tag for another machine never runs on GitHub, and a queued tag says where it went', () => {
-  const request = { provider: 'codex', model: 'gpt-6.1-sol', author: 'opencode', machine: 'mac' };
+  const request = { provider: 'codex', model: 'gpt-6.2-sol', author: 'opencode', machine: 'mac' };
   const refused = requestProblem(config, request, { author: 'opencode' });
   assert.equal(refused.code, 'wrong-machine');
   assert.match(refused.reason, /machine=mac/);
   // The same tag, read by the Mac's watcher, is accepted.
   assert.deepEqual(requestProblem(config, request, { author: 'opencode', machine: 'mac' }).model,
-    { provider: 'codex', model: 'gpt-6.1-sol' });
+    { provider: 'codex', model: 'gpt-6.2-sol' });
   // A tag with no machine still runs on GitHub.
-  assert.ok(requestProblem(config, { provider: 'codex', model: 'gpt-6.1-sol', author: 'opencode' }, { author: 'opencode' }).model);
+  assert.ok(requestProblem(config, { provider: 'codex', model: 'gpt-6.2-sol', author: 'opencode' }, { author: 'opencode' }).model);
 
-  const queued = queuedComment({ machine: 'mac', provider: 'codex', model: 'gpt-6.1-sol' });
+  const queued = queuedComment({ machine: 'mac', provider: 'codex', model: 'gpt-6.2-sol' });
   assert.ok(queued.startsWith('<!-- tess-review-bot -->'), 'the bot marker keeps it from starting anything');
-  assert.match(queued, /queued for `mac` with codex \/ gpt-6\.1-sol/);
+  assert.match(queued, /queued for `mac` with codex \/ gpt-6\.2-sol/);
   assert.match(queued, /Nothing runs on GitHub's machines/);
 
   // Every refusal the workflow or a watcher can post has fixed words: a script message is never put on a public issue.
