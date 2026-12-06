@@ -3,7 +3,7 @@
 Tag a pull request or an issue to get a read-only AI review. The hub reads the request from GitHub, checks who asked and what commit passed CI, then posts the result back to the same conversation.
 
 ```text
-@review pr provider=codex model=gpt-6.1-sol effort=high author=none
+@review pr provider=codex model=gpt-6.2-sol effort=high author=none
 @review approach provider=claude model=claude-opus-5-5 author=codex
 ```
 

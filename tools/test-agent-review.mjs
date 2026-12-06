@@ -1633,7 +1633,6 @@ const addedOpencodeModels = [
   'opencode/mimo-v2.6-flash-free',
   'opencode/nemotron-3.5-super-vl-free',
   'opencode/big-pickle',
-  'nvidia/deepseek-ai/deepseek-v4.1-flash',
   'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
   'nvidia/z-ai/glm-5.3-flash',
   'nvidia/minimaxai/minimax-m3.1-flash',
@@ -1642,7 +1641,6 @@ const addedOpencodeModels = [
   'sarvam/gemma4',
   'sarvam/deepseekv4.1-flash-1017',
   'sarvam/sarvam-105b',
-  'zai-coding-plan/glm-5.3-highspeed',
 ];
 
 test('new OpenCode models have a cost and a share, and none of them is strong', () => {
@@ -1656,6 +1654,8 @@ test('new OpenCode models have a cost and a share, and none of them is strong', 
   assert.deepEqual(new Set(config.strong), new Set(['gpt-6.2-sol', 'zai-coding-plan/glm-5.4', 'zai-coding-plan/glm-5.3', 'claude-opus-5-5', 'gemini-4-neon']));
   assert.ok(!config.allowed.codex.includes('gpt-6.1-sol'));
   assert.ok(!config.allowed.opencode.some((id) => id.startsWith('opencode-go/')));
+  assert.ok(!config.allowed.opencode.includes('nvidia/deepseek-ai/deepseek-v4.1-flash'));
+  assert.ok(!config.allowed.opencode.includes('zai-coding-plan/glm-5.3-highspeed'));
   for (const id of addedOpencodeModels) {
     assert.ok(config.allowed.opencode.includes(id), `${id} is allowed`);
     assert.ok(!config.strong.includes(id), `${id} is not strong`);
