@@ -3388,3 +3388,24 @@ test('the hosted job requires a public authorization digest from the gate', () =
   assert.match(gate, /allowed:.*steps\.gate\.outputs\.allowed/);
   assert.doesNotMatch(gate, /outputs\.(?:repository|number|comment|head_sha|machine)/);
 });
+
+test('OpenCode startup banners do not mask hosted failures or expose provider output', () => {
+  const banner = '\u001b[36m> tess-reviewer glm5.3\u001b[0m';
+  for (const [detail, expected] of [
+    ['Error: HTTP 401 invalid API key', 'provider authentication failed'],
+    ['Error: status 429', 'provider rate limit'],
+    ['Error: model not found', 'model unavailable'],
+    ['Error: connect ECONNRESET', 'provider connection failed'],
+    ['Error: EROFS read-only file system', 'filesystem access failed'],
+    ['Error: context length exceeded', 'request exceeds model context'],
+    ['Error: HTTP 503', 'provider service error'],
+    ['Error: 400 Bad Request', 'provider rejected request'],
+    ['unexpected private output', 'unclassified OpenCode error'],
+    ['', 'OpenCode printed only its startup banner'],
+  ]) {
+    const stderr = '\n' + banner + '\n' + (detail ? detail + ' /Users/example/private' : '');
+    assert.equal(failureSummary({stderr,stdout:'review text'}),expected);
+  }
+  assert.equal(failureSummary({stderr:'> tess-reviewer glm-5.4\nError: unauthorized'}),'provider authentication failed');
+  assert.equal(failureSummary({stderr:'ordinary failure\n> tess-reviewer glm5.3'}),'ordinary failure');
+});
