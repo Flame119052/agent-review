@@ -81,13 +81,14 @@ export function mergeReviewConfig(raw = {}) {
   };
 }
 
-export function repositoryTarget(repo, api = targetApi) {
+export function repositoryTarget(repo, api = targetApi, {personalOnly=false} = {}) {
   if (!validRepo(repo)) throw new Error('Invalid repository name.');
   const data = api(`repos/${repo}`);
   if (!validRepo(data?.full_name) || data.full_name.toLowerCase() !== repo.toLowerCase()
       || typeof data.private !== 'boolean' || typeof data.default_branch !== 'string' || !data.default_branch) {
     throw new Error('GitHub could not verify the review target.');
   }
+  if (personalOnly && !data.private && data.owner?.type !== 'User') throw Error('Hosted review requires a personal repository');
   return { repo: data.full_name, private: data.private, defaultBranch: data.default_branch };
 }
 

@@ -25,12 +25,12 @@ export function inspect(pr, files, policy) {
 export function verdict(value, pr, proof) {
   if (!value || value.head !== pr.head || !['approve','changes needed'].includes(value.verdict)
     || typeof value.report !== 'string' || !value.report.trim() || value.report.length > 12000 ||
-    looksSecret(value.report) || containsHeldSecret(value.report) || /<!--|@(?:tess-)?review\b|^Verdict:/im.test(value.report)) {
+    looksSecret(value.report) || containsHeldSecret(value.report) || /<!--|@(?:tess-)?review\b|^[ \t]*(?:Verdict|Reviewed|Tier|Reviewer):/im.test(value.report)) {
     throw Error('Invalid or unsafe reviewer response');
   }
   if (pr.visual && (!proof || value.evidence !== proof.digest || typeof value.visual !== 'string'
     || value.visual.trim().length < 12 || value.visual.length > 2000 || looksSecret(value.visual) ||
-    containsHeldSecret(value.visual) || /<!--|@(?:tess-)?review\b|^Verdict:/im.test(value.visual))) throw Error('Visual verdict missing or stale');
+    containsHeldSecret(value.visual) || /<!--|@(?:tess-)?review\b|^[ \t]*(?:Verdict|Reviewed|Tier|Reviewer):/im.test(value.visual))) throw Error('Visual verdict missing or stale');
   return { result:value.verdict, report:value.report + (pr.visual ? '\n\nVisual review\n' + value.visual : '') };
 }
 

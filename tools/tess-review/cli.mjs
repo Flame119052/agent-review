@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { realpathSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,9 +12,10 @@ import { cycle, context } from './cycle.mjs';
 import { validRepo } from '../review-target.mjs';
 
 const read = path => JSON.parse(readFileSync(path,'utf8'));
-function save(path,value) {
-  writeFileSync(path+'.new',JSON.stringify(value,null,2)+'\n',{mode:0o600});
-  renameSync(path+'.new',path);
+export function save(path,value) {
+  const temp=path+'.'+randomUUID()+'.new';
+  writeFileSync(temp,JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});
+  renameSync(temp,path);
 }
 
 export function requireHostedRunner(env) {

@@ -2,7 +2,7 @@
 
 The existing GitHub Actions connector handles manual reviews. Use `machine=github` on public repositories. The automatic cycle below is an integration component. It needs a GitHub-hosted runner with supervised Tess sessions, provider metadata, trusted configuration and a persistent journal. The existing manual workflow does not provision these for it. Keep enforcement off until the complete cycle has passed a pilot.
 
-The automatic cycle accepts public repositories only. Give it a dedicated empty directory for `reviewProject`. Even a hidden `.git` directory makes it ineligible, so keep the manual Mac watcher’s workspace separate. The CLI passes only runtime paths and locale settings to `t3`. Isolate the Tess server from GitHub credentials too.
+The automatic cycle accepts only public repositories owned by a personal account. Set `owner` to that account’s login. Organization accounts cannot issue personal tags or confirm owner exceptions. Give it a dedicated empty directory for `reviewProject`. Even a hidden `.git` directory makes it ineligible, so keep the manual Mac watcher’s workspace separate. The CLI passes only runtime paths and locale settings to `t3`. Isolate the Tess server from GitHub credentials too.
 
 ## Start with one PR
 
@@ -34,11 +34,13 @@ The original `@tess-review approach` and `@tess-review pr` tags still use the ex
 ./tess-review bypass OWNER/REPO 42 FULL_SHA --pick "Owner checked this change locally"
 ```
 
-Cancel is the default. The command verifies the GitHub login, CI and revision, posts the reason publicly and sets the review status. Keep the reason free of personal details. A new head or changed base requires a fresh decision. This never overrides other branch protections.
+Cancel is the default. The command verifies the GitHub login, the configured CI requirement and the revision, posts the reason publicly and sets the review status. Keep the reason free of personal details. A new head or changed base requires a fresh decision. This never overrides other branch protections.
 
 ## Evidence and corrections
 
-- Documentation passes on green CI unless manually tagged or visual. Sensitive work requires an approved independent approach on the issue. Record `"reviewBot":"BOT_LOGIN"` and `"approaches":{"42":{"head":"FULL_SHA","issue":17,"comment":12345}}` in local policy. The job checks the bot comment and issue.
+- The automatic cycle reads `requireCi` and `omitDiffPaths` from the target’s default branch. Set `requireCi` to `false` only for projects without required CI. This skips the workflow check and requires a reviewer even for documentation.
+- The hosted reviewer sees the names of omitted files. It has no checkout for inspecting excerpts. A sensitive omission, an omitted rename, an ambiguous diff header under an omission policy or an entirely omitted diff requires manual review.
+- With CI required, documentation passes on green CI unless manually tagged or visual. Sensitive work requires an approved independent approach on the issue. Record `"reviewBot":"BOT_LOGIN"` and `"approaches":{"42":{"head":"FULL_SHA","issue":17,"comment":12345}}` in local policy. The job checks the bot comment and issue.
 - For UI work place distinct, sanitized `before.png` and `after.png` under `~/.config/tess-review/OWNER/REPO/evidence/42/FULL_SHA/`. Use real paths, up to 12 MB each. The reviewer must open both, describe what changed and return the pair digest. The digest detects replacement. It cannot prove the model actually viewed the files. Missing proof blocks the review. The job never opens the live app.
 - A failed normal review can request fixes from the same idle, linked author on the same branch. The author thread must be in Supervised (`approval-required`) mode. The job checks again immediately before delivery. Busy authors wait. Forks and sensitive changes receive no automatic edits. A request is reserved before delivery, once per commit and twice per PR by default (maximum five). A new push gets a new review. The author still needs existing permission to push.
 - If an owner exception stops before the journal records the audit comment, check the PR and confirm the exception again for the same commit. Once the journal records the exception, the next cycle can retry a failed status update without another review.

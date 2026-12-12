@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { truncateSync, mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { statSync, readFileSync, truncateSync, mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { snapshot, catalog, choices, validatePick } from './tess-review/catalog.mjs';
@@ -144,7 +144,7 @@ test('an owner exception is bound to this PR, head and base only',async()=>{
   assert.deepEqual(ruleset().bypass_actors,[]);
 });
 test('the GitHub adapter refuses a non-owner before making any exception',()=>{
-  const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,default_branch:'main'}:
+  const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'}:
     path.includes('/contents/')?null:{state:'open',base:{ref:'main',repo:{full_name:pr.repo},sha:base},head:{sha:head}};
   const calls=[];
   const io=github(policy,'/tmp',api,(_,args)=>{calls.push(args);return '{"login":"other"}';});
@@ -211,7 +211,7 @@ function mockGithub(t,fork=false) {
   const posts=[], messages=[];
   const settings={...policy,cacheDir:dir,authors:{1:{...author,head}}};
   const api=path=>{
-    if (path==='repos/owner/app') return {full_name:pr.repo,private:false,default_branch:'main'};
+    if (path==='repos/owner/app') return {full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'};
     if (path.includes('/contents/')) return null;
     if (path.endsWith('/pulls/1')) return {state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},
       head:{ref:'feature',sha:head,repo:{full_name:fork?'other/app':pr.repo}}};
@@ -342,7 +342,7 @@ test('approaches require a real issue, trusted bot, valid identifiers and indepe
   const issue={number:2};
   const comment={issue_url:'https://api.github.com/repos/owner/app/issues/2',user:{login:'bot',type:'Bot'},
     body:'<!-- tess-review-bot -->\nReviewer: claude / claude-3 (high)\n\nVerdict: approve'};
-  const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,default_branch:'main'}:
+  const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'}:
     path.includes('/contents/')?null:path.includes('/comments/')?comment:issue;
   const io=github({...policy,approaches:{1:record},reviewBot:'bot'},'/tmp',api);
   assert.ok(io.approach(pr,author));
@@ -358,7 +358,7 @@ test('approaches require a real issue, trusted bot, valid identifiers and indepe
 });
 test('GitHub sanitizes reports, refuses unsafe comparisons and finds prior statuses across pages',()=>{
   const posts=[];
-  const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,default_branch:'main'}:
+  const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'}:
     path.includes('/contents/')?null:[[],[{context:'Tess Review',target_url:pr.url,state:'success',description:'Passed'}]];
   let diff;
   const io=github(policy,'/tmp',api,(_,args,input)=>{
@@ -532,7 +532,7 @@ test('owner exception cannot post after CI changes or approve without a recorded
 
 test('GitHub uses canonical repository names and compares owner logins without case',()=>{
   const api=path=>{
-    if(path==='repos/OWNER/APP') return {full_name:pr.repo,private:false,default_branch:'main'};
+    if(path==='repos/OWNER/APP') return {full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'};
     assert.ok(path.startsWith('repos/owner/app/'));
     if(path.includes('/contents/')) return null;
     if(path.includes('/files?')) return [[{filename:'src/app.ts'}]];
@@ -545,4 +545,51 @@ test('GitHub uses canonical repository names and compares owner logins without c
   assert.ok(live.sameRepo);
   io.ci=()=>false;
   assert.throws(()=>io.bypass(live,'checked',()=>{}),/CI must pass/);
+});
+
+test('automatic review rejects organization targets before loading rules',()=>{
+  assert.throws(()=>github(policy,'/tmp',()=>({full_name:pr.repo,private:false,default_branch:'main',owner:{type:'Organization'}})),/personal/);
+});
+test('a trusted no-CI repository still requires a reviewer for documentation',()=>{
+  const api=path=>{
+    if(path==='repos/owner/app') return {full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'};
+    if(path.includes('/contents/')) return {type:'file',encoding:'base64',content:Buffer.from('{"requireCi":false}').toString('base64')};
+    if(path.includes('/files?')) return [[{filename:'guide.md'}]];
+    if(path.endsWith('/pulls/1')) return {state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},head:{sha:head}};
+    throw Error('Unexpected CI query');
+  };
+  const io=github(policy,'/tmp',api);
+  const live=io.load(1);
+  assert.equal(live.tier,'normal');
+  assert.equal(io.ci(live),true);
+});
+test('configured omissions remove generated content but cannot hide sensitive changes or an entire diff',async()=>{
+  const {reviewDiff}=await import('./tess-review/github.mjs');
+  const rules={omitDiffPaths:['generated/','auth/']};
+  const source='diff --git a/main.js b/main.js\n+ok\n';
+  const generated='diff --git a/generated/out b/generated/out\n+'+'A'.repeat(230000);
+  const result=reviewDiff(source+generated,rules);
+  assert.match(result,/generated\/out/);
+  assert.match(result,/\+ok/);
+  assert.doesNotMatch(result,/A{120}/);
+  for(const diff of [generated,source+'diff --git a/auth/file b/auth/file\n+token',source+'diff --git a/main b/generated/out\n+changed',source+'diff --git "a/a b" "b/a b"\n+data'])
+    assert.throws(()=>reviewDiff(diff,rules),/Manual review/);
+});
+test('review and visual evidence cannot introduce machine headers',()=>{
+  for(const key of ['Reviewed','Tier','Reviewer','Verdict']) {
+    const report='Details\n'+key+': bogus';
+    assert.throws(()=>verdict({...answer,report},pr),/unsafe/);
+    assert.throws(()=>verdict({...answer,evidence:'proof',visual:report},{...pr,visual:true},{digest:'proof'}),/Visual/);
+  }
+});
+test('journal replacement ignores a stale temporary symlink and stays private',async t=>{
+  const {save}=await import('./tess-review/cli.mjs');
+  const root=mkdtempSync(join(tmpdir(),'journal-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const file=join(root,'1.json'),other=join(root,'other');
+  writeFileSync(other,'unchanged');
+  symlinkSync(other,file+'.new');
+  save(file,{waiting:true});
+  assert.equal(readFileSync(other,'utf8'),'unchanged');
+  assert.equal(statSync(file).mode & 0o777,0o600);
 });

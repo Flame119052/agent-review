@@ -1,15 +1,36 @@
 import { join } from 'node:path';
 import { changedPaths, ciPassed, readReviewConfig, repositoryTarget, targetApi, validRepo, validSha } from '../review-target.mjs';
-import { marker, looksSecret, containsHeldSecret } from '../agent-review.mjs';
+import { marker, matchesPath, tierForPaths, looksSecret, containsHeldSecret } from '../agent-review.mjs';
 import { t3Providers } from '../review-watch/watch.mjs';
 import { catalog, family } from './catalog.mjs';
 import { context, inspect, manualRequest } from './cycle.mjs';
 import { authorOf, command, evidence, tess } from './tess.mjs';
 
+export function reviewDiff(diff,rules) {
+  if (!rules.omitDiffPaths?.length) return diff;
+  const kept=[], omitted=[];
+  for (const section of diff.split(/\n(?=diff --git )/)) {
+    const header=/^diff --git a\/(\S+) b\/(\S+)\n/.exec(section);
+    if (!header) throw Error('Ambiguous diff path. Manual review required');
+    const paths=header.slice(1);
+    if (!paths.some(path=>rules.omitDiffPaths.some(rule=>matchesPath(path,rule)))) {
+      kept.push(section);
+      continue;
+    }
+    // The hosted reviewer has no checkout to inspect a sensitive excerpt or a rename.
+    if (paths[0]!==paths[1] || tierForPaths(paths,rules)==='sensitive')
+      throw Error('Unsafe diff omission. Manual review required');
+    omitted.push(paths[0]);
+  }
+  if (!kept.length) throw Error('All changes omitted. Manual review required');
+  if (omitted.length) kept.push('Omitted by repository policy: '+JSON.stringify(omitted));
+  return kept.join('\n');
+}
+
 export function github(policy, dir, api = targetApi, run = command) {
   const {owner} = policy;
   if (!validRepo(policy.repo) || !owner || policy.repo.split('/')[0].toLowerCase() !== owner.toLowerCase()) throw Error('An owner-controlled repository is required');
-  const target = repositoryTarget(policy.repo,api);
+  const target = repositoryTarget(policy.repo,api,{personalOnly:true});
   const {repo} = target;
   if (target.private) throw Error('A private repository cannot use the hosted review cycle');
   const rules = readReviewConfig(target,api);
@@ -32,7 +53,7 @@ export function github(policy, dir, api = targetApi, run = command) {
       return active(p) && p.head.ref === pr.branch && p.head.sha === pr.head && p.base.sha === pr.base;
     },
     request: pr => manualRequest(pages('issues/'+pr.number+'/comments?per_page=100'),owner,pr.head),
-    ci: pr => ciPassed(target,pr.head,api),
+    ci: pr => rules.requireCi === false || ciPassed(target,pr.head,api),
     catalog: () => catalog(policy.cacheDir),
     author(pr) {
       const record = policy.authors?.[pr.number];
@@ -65,7 +86,7 @@ export function github(policy, dir, api = targetApi, run = command) {
       post('statuses/'+pr.head,{context,state,description,target_url:pr.url});
     },
     review(pr,reviewer,proof) {
-      const diff = run('gh',['api','repos/'+repo+'/pulls/'+pr.number,'-H','Accept: application/vnd.github.diff']);
+      const diff = reviewDiff(run('gh',['api','repos/'+repo+'/pulls/'+pr.number,'-H','Accept: application/vnd.github.diff']),rules);
       if (!diff || diff.length>220000 || /^(?:Binary files |GIT binary patch)/m.test(diff) || looksSecret(diff) || containsHeldSecret(diff))
         throw Error('Incomplete or sensitive diff. Manual review required');
       if (!this.current(pr)) throw Error('PR changed during diff download');
