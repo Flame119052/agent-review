@@ -1,0 +1,37 @@
+name: OpenCode sandbox probe
+on:
+  push:
+    branches: [probe/opencode-sandbox]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare identical sandbox
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          npm install -g --no-audit --no-fund @opencode/cli@2.3.0
+          mkdir -p "$HOME/.config/opencode/agents"
+          cp tools/opencode-reviewer.md "$HOME/.config/opencode/agents/tess-reviewer.md"
+          cp tools/opencode-config.json "$HOME/.config/opencode/opencode.json"
+      - name: Fixed prompt without credentials or PR content
+        run: |
+          node --input-type=module <<'JS'
+          import {invokeReviewerCli,sanitizeLine} from './tools/agent-review.mjs';
+          import {mkdtempSync} from 'node:fs';
+          const work = mkdtempSync('/tmp/probe-');
+          const env={PATH:process.env.PATH,HOME:process.env.HOME,SARVAM_API_KEY:'test-only-not-a-real-key'};
+          const r=await invokeReviewerCli('opencode','sarvam/glm5.3','Reply only OK without using tools.',null,work,{env,proxy:null});
+          console.log('probe status',r.status);
+          console.log('dummy stderr',sanitizeLine(r.stderr).slice(0,550));
+          JS
