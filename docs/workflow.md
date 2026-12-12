@@ -13,7 +13,7 @@ The hub reads `.github/review.json` from the target’s default branch. Without 
 | Setting | Effect |
 | --- | --- |
 | `sensitivePaths` | Adds exact paths, directory prefixes, and globs such as `packages/*/credentials/**`. The hub also treats workflows and common security, auth, infrastructure, and signing paths as sensitive. |
-| `docsOnlyExtensions` | Replaces the default list of `.md`, `.mdx`, `.rst`, and `.adoc`. |
+| `docsOnlyExtensions` | Defaults to `.md`, `.mdx`, `.rst`, and `.adoc`. A custom list may select these extensions and `.txt`. Other extensions require review. |
 | `requireCi` | Defaults to `true`. The latest `check.yml` pull request run on the head must pass where that workflow exists on the default branch. Otherwise the latest pull request run of each workflow reported for the exact head must pass, with at least one run. Set `false` only for a repository without a CI requirement. Docs-only changes then use a reviewer too. |
 | `models` or `agents` | Restricts the built-in catalog. Use `models.allowed` or `agents.allowed` with provider keys and model lists. Existing top-level `allowed`, `strong`, and `efforts` work too. |
 | `caps` | Overrides the matching fields in the hub catalog. |

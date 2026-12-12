@@ -77,7 +77,8 @@ export function mergeReviewConfig(raw = {}) {
     requireCi: raw.requireCi !== false,
     omitDiffPaths: strings(raw.omitDiffPaths) ?? [],
     sensitivePaths: strings(raw.sensitivePaths) ?? [],
-    docsOnlyExtensions: strings(raw.docsOnlyExtensions),
+    docsOnlyExtensions: strings(raw.docsOnlyExtensions)?.map(ext=>ext.toLowerCase())
+      .filter(ext=>['.md','.mdx','.rst','.adoc','.txt'].includes(ext)),
   };
 }
 

@@ -359,7 +359,9 @@ test('approaches require a real issue, trusted bot, valid identifiers and indepe
 test('GitHub sanitizes reports, refuses unsafe comparisons and finds prior statuses across pages',()=>{
   const posts=[];
   const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'}:
-    path.includes('/contents/')?null:[[],[{context:'Tess Review',target_url:pr.url,state:'success',description:'Passed'}]];
+    path.includes('/contents/')?null:
+    path.endsWith('/pulls/1')?{state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},head:{sha:head}}:
+    path.includes('/files?')?[[{filename:'app.js'}]]:[[],[{context:'Tess Review',target_url:pr.url,state:'success',description:'Passed'}]];
   let diff;
   const io=github(policy,'/tmp',api,(_,args,input)=>{
     if(args[1]==='repos/owner/app/pulls/1') return diff;
@@ -367,16 +369,22 @@ test('GitHub sanitizes reports, refuses unsafe comparisons and finds prior statu
   });
   io.status(pr,'success','Passed');
   assert.equal(posts.length,0);
-  for (diff of ['','a '.repeat(110001),'Binary files a and b differ','GIT binary patch','ghp_'+'z'.repeat(24)])
-    assert.throws(()=>io.review(pr,pick,null),/Manual review/);
+  const live=io.load(1);
+  for (const content of ['a '.repeat(110001),'Binary files a and b differ','GIT binary patch','ghp_'+'z'.repeat(24)]) {
+    diff='diff --git a/app.js b/app.js\n'+content;
+    assert.throws(()=>io.review(live,pick,null),/Manual review/);
+  }
+  diff='diff --git a/other.js b/other.js\n+wrong file';
+  assert.throws(()=>io.review(live,pick,null),/Incomplete diff/);
   for (const report of ['/Users/example/test','/tmp/output','/var/run/report','C:\\workspace\\file','C:/repo/file','user@example.com','ghp_'+'x'.repeat(24)])
     assert.throws(()=>io.comment(pr,pick,'approve',report),/private inspection/);
   io.comment(pr,pick,'approve','@person <a>');
   assert.equal(posts.length,1);
   assert.doesNotMatch(posts[0].body,/@person|<a>/);
+  io.comment(pr,pick,'approve','src/var/config.ts app/home/page.tsx');
   const report='~~~~\n![image](//example.org)\n[text][ref]\n[ref]: //example.org';
   io.comment(pr,pick,'approve',report);
-  assert.ok(posts[1].body.includes('\n~~~~~\n'+report+'\n~~~~~\n'));
+  assert.ok(posts[2].body.includes('\n~~~~~\n'+report+'\n~~~~~\n'));
 });
 test('only a matching idle thread can receive a fix and delivery needs a run id',()=>{
   const thread={runtimeMode:'approval-required',threadId:author.thread,model:author.model,providerInstanceId:author.instance,status:'completed',
@@ -588,8 +596,53 @@ test('journal replacement ignores a stale temporary symlink and stays private',a
   t.after(()=>rmSync(root,{recursive:true,force:true}));
   const file=join(root,'1.json'),other=join(root,'other');
   writeFileSync(other,'unchanged');
-  symlinkSync(other,file+'.new');
+  symlinkSync(other,file+'.collision.new');
+  assert.throws(()=>save(file,{},()=> 'collision'),{code:'EEXIST'});
   save(file,{waiting:true});
   assert.equal(readFileSync(other,'utf8'),'unchanged');
   assert.equal(statSync(file).mode & 0o777,0o600);
+});
+
+test('fresh hosted journals honor only owner-issued exceptions for this exact comparison',async t=>{
+  const {io,posts,settings,messages}=mockGithub(t);
+  const live=io.load(1);
+  io.bypass(live,'Owner checked locally',()=>{});
+  const status=posts.at(-1);
+  status.creator={type:'User',login:'Owner'};
+  const original={...status};
+  for(const patch of [{creator:{type:'User',login:'other'}},{creator:{type:'Bot',login:'owner'}},
+    {target_url:pr.url+'2'},{state:'pending'},{description:'Owner exception for base '+head}]) {
+    Object.assign(status,original,patch);
+    assert.equal(io.ownerException(live),false);
+  }
+  Object.assign(status,original);
+  assert.equal(io.ownerException({...live,base:head}),false);
+  await cycle(live,{},settings,io);
+  assert.equal(messages.length,0);
+  assert.equal(posts.length,2);
+});
+test('target configuration cannot treat source code as documentation',async()=>{
+  const {mergeReviewConfig}=await import('./review-target.mjs');
+  const rules=mergeReviewConfig({docsOnlyExtensions:['.ts','.MD','.txt']});
+  assert.equal(inspect(pr,['app.ts'],rules).tier,'normal');
+  assert.equal(inspect(pr,['help.md'],rules).tier,'docs');
+  assert.equal(inspect(pr,['help.txt'],rules).tier,'docs');
+});
+test('verify both sides of renames and all expected files before omission',async()=>{
+  const {reviewDiff}=await import('./tess-review/github.mjs');
+  const diff='diff --git a/before.js b/after.js\nrename from before.js\nrename to after.js\n';
+  assert.equal(reviewDiff(diff,{},['after.js','before.js']),diff);
+  for(const files of [['after.js'],['after.js','before.js','missing.js']])
+    assert.throws(()=>reviewDiff(diff,{omitDiffPaths:['missing.js']},files),/Manual review/);
+});
+test('a changed tag with the same timestamp cannot select a different reviewer on retry',async()=>{
+  const {io,state,events}=fixture();
+  const tag={id:17,user:{type:'User',login:'owner'},created_at:'now',updated_at:'now',body:'@review run '+head};
+  io.request=()=>manualRequest([tag],'owner',head);
+  io.ci=()=>false;
+  await cycle(pr,state,policy,io);
+  tag.body+=' provider=b model=claude-3';
+  io.ci=()=>true;
+  await cycle(pr,state,policy,io);
+  assert.ok(!events.includes('review'));
 });

@@ -21,7 +21,7 @@ The author comes from the linked Tess creator thread, preferring a unique creato
 
 ## Manual tags and exceptions
 
-The owner can post a new, unedited, single-line comment. Replace FULL_SHA with all 40 lowercase characters. Both forms work with autoReview disabled. The second pins a choice and skips the chooser. The shorter @review alias works too.
+The owner can post a new, unedited, single-line comment. The runner saves a digest when it first observes a tag and checks it again before sending the diff. GitHub timestamps cannot distinguish same-second edits made before the first observation. Replace FULL_SHA with all 40 lowercase characters. Both forms work with autoReview disabled. The second pins a choice and skips the chooser. The shorter @review alias works too.
 
 ```text
 @tess-review run FULL_SHA
@@ -34,16 +34,16 @@ The original `@tess-review approach` and `@tess-review pr` tags still use the ex
 ./tess-review bypass OWNER/REPO 42 FULL_SHA --pick "Owner checked this change locally"
 ```
 
-Cancel is the default. The command verifies the GitHub login, the configured CI requirement and the revision, posts the reason publicly and sets the review status. Keep the reason free of personal details. A new head or changed base requires a fresh decision. This never overrides other branch protections.
+Cancel is the default. The command verifies the GitHub login, the configured CI requirement and the revision, posts the reason publicly and sets the review status. The hosted job checks GitHub for a successful Tess Review status created by the personal owner on this exact head, with the PR URL and full base commit. It can recover an exception without access to the Mac journal. Keep the reason free of personal details. A new head or changed base requires a fresh decision. This never overrides other branch protections.
 
 ## Evidence and corrections
 
 - The automatic cycle reads `requireCi` and `omitDiffPaths` from the target’s default branch. Set `requireCi` to `false` only for projects without required CI. This skips the workflow check and requires a reviewer even for documentation.
-- The hosted reviewer sees the names of omitted files. It has no checkout for inspecting excerpts. A sensitive omission, an omitted rename, an ambiguous diff header under an omission policy or an entirely omitted diff requires manual review.
+- The hosted reviewer sees the names of omitted files. It has no checkout for inspecting excerpts. A sensitive omission, an omitted rename, a mismatch with the changed-file list, an ambiguous diff header or an entirely omitted diff requires manual review.
 - With CI required, documentation passes on green CI unless manually tagged or visual. Sensitive work requires an approved independent approach on the issue. Record `"reviewBot":"BOT_LOGIN"` and `"approaches":{"42":{"head":"FULL_SHA","issue":17,"comment":12345}}` in local policy. The job checks the bot comment and issue.
 - For UI work place distinct, sanitized `before.png` and `after.png` under `~/.config/tess-review/OWNER/REPO/evidence/42/FULL_SHA/`. Use real paths, up to 12 MB each. The reviewer must open both, describe what changed and return the pair digest. The digest detects replacement. It cannot prove the model actually viewed the files. Missing proof blocks the review. The job never opens the live app.
 - A failed normal review can request fixes from the same idle, linked author on the same branch. The author thread must be in Supervised (`approval-required`) mode. The job checks again immediately before delivery. Busy authors wait. Forks and sensitive changes receive no automatic edits. A request is reserved before delivery, once per commit and twice per PR by default (maximum five). A new push gets a new review. The author still needs existing permission to push.
-- If an owner exception stops before the journal records the audit comment, check the PR and confirm the exception again for the same commit. Once the journal records the exception, the next cycle can retry a failed status update without another review.
+- If the Mac stops before the owner status reaches GitHub, check the audit comment and confirm again on the Mac. A hosted runner cannot recover an unpublished local decision.
 - A timeout may mean work started. Inspect the review thread before posting a fresh tag. A hard stop can leave a numbered lock directory next to the journal. Verify the worker is gone before clearing that empty lock. Keep the journal to prevent repeat sends. Oversized or binary diffs and possible secrets require manual inspection.
 
 ## Enforcing approval and rollback

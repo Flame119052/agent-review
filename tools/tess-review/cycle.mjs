@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { tierForPaths, looksSecret, containsHeldSecret } from '../agent-review.mjs';
-import { validRepo, validSha } from '../review-target.mjs';
+import { tagDigest, validRepo, validSha } from '../review-target.mjs';
 import { choices, validatePick } from './catalog.mjs';
 
 export const context = 'Tess Review';
+export const exceptionDescription = pr => 'Owner exception for base '+pr.base;
 export const hash = input => createHash('sha256').update(input).digest('hex');
 export const visualPath = path => /(?:^|\/)(?:theme|ui|frontend|components|views|screens|styles|assets|renderer|mobile|web|desktop)\/|\.(?:[cm]?[jt]sx|css|scss|less|swift|vue|svelte|html?|svg|png|webp|storyboard|xib)$/i.test(path);
 
@@ -11,7 +12,7 @@ export function manualRequest(comments, owner, sha) {
   for (const c of [...comments].reverse()) {
     if (typeof c?.body !== 'string' || c.user?.login?.toLowerCase() !== owner.toLowerCase() || c.user.type !== 'User' || c.updated_at !== c.created_at) continue;
     const m = /^@(?:tess-review|review) run ([a-f0-9]{40})(?: provider=([\w.:-]+) model=([\w.:/+\-]+)((?: [\w.-]+=[\w.:/+\-]+)*))?$/.exec(c.body.trim());
-    if (m && m[1] === sha) return { id: c.id, pick: m[2] ? {instance:m[2],model:m[3],...(m[4]?{options:Object.fromEntries(m[4].trim().split(' ').map(pair=>pair.split('=')))}:{})} : null };
+    if (m && m[1] === sha) return { id: c.id, digest:tagDigest(c), pick: m[2] ? {instance:m[2],model:m[3],...(m[4]?{options:Object.fromEntries(m[4].trim().split(' ').map(pair=>pair.split('=')))}:{})} : null };
   }
   return null;
 }
@@ -54,14 +55,19 @@ export async function cycle(pr, state, policy, io) {
       await io.fix(pr,author,report);
     }
   }
+  const edited = request?.digest && state.tag?.id===request.id && state.tag.digest!==request.digest;
+  if (request?.digest && state.tag?.id!==request.id) save({tag:{id:request.id,digest:request.digest}});
   if (!io.ci(pr)) {
     if (!state.waiting) save({waiting:true});
     return publish('pending','Waiting for CI');
   }
+  if (state.bypass!==key && io.ownerException?.(pr))
+    save({bypass:key,bypassPending:null,waiting:true});
   if (state.bypassPending === key) return publish('pending','Interrupted owner exception — confirm again');
+  if (edited && state.bypass!==key) return publish('pending','Edited review request — post a new tag');
   if (state.waiting) {
     let restored;
-    if (state.bypass === key) restored = publish('success','Owner exception for '+pr.head.slice(0,12));
+    if (state.bypass === key) restored = publish('success',exceptionDescription(pr));
     else if (state.run === run && state.done) restored = state.done === 'changes needed'
       ? publish('failure','Changes requested') : publish('success',state.done);
     if (restored !== 'superseded') save({waiting:false});
@@ -103,6 +109,10 @@ export async function cycle(pr, state, policy, io) {
     const selected = request?.pick ?? await io.choose(pr, options);
     const reviewer = validatePick(available(), selected);
     if (!io.current(pr)) return superseded();
+    if (request?.digest && io.request(pr)?.digest!==request.digest) {
+      save({started:false});
+      return publish('pending','Review request changed — post a new tag');
+    }
     const reply = await io.review(pr, reviewer, proof);
     const {result,report} = verdict(reply,pr,proof);
     if (!io.current(pr)) return superseded();

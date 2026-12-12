@@ -12,8 +12,8 @@ import { cycle, context } from './cycle.mjs';
 import { validRepo } from '../review-target.mjs';
 
 const read = path => JSON.parse(readFileSync(path,'utf8'));
-export function save(path,value) {
-  const temp=path+'.'+randomUUID()+'.new';
+export function save(path,value,nonce=randomUUID) {
+  const temp=path+'.'+nonce()+'.new';
   writeFileSync(temp,JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});
   renameSync(temp,path);
 }
