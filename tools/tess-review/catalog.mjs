@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { looksSecret } from '../agent-review.mjs';
 
 const ident = s => typeof s === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:/+-]{0,159}$/.test(s) && !looksSecret(s);
-const excluded = value => /nvidia|nemotron/i.test(value);
+const excluded = value => /nvidia|nemotron|(?:^|[/:])opencode-go(?:[/:]|$)/i.test(value);
 const known = (s, values) => values.includes(s) ? s : 'unknown';
 const iso = s => typeof s === 'string' && Number.isFinite(Date.parse(s)) ? new Date(s).toISOString() : null;
 
@@ -54,7 +54,7 @@ const opaque = id => /^(?:auto|default|router|best|recommended)(?:[-.:].*)?$/i.t
 export function family(model, policy = {}) {
   const slug = model.toLowerCase().split('/').at(-1);
   if (/^(?:o[134]|codex)(?:[-.:]|$)/.test(slug)) return 'gpt';
-  const excluded = value => /nvidia|nemotron/i.test(value);
+  const excluded = value => /nvidia|nemotron|(?:^|[/:])opencode-go(?:[/:]|$)/i.test(value);
 const known = /^(claude|gpt|gemini|grok|deepseek|swe|glm|muse|mistral|qwen|kimi|llama|minimax|mimo|nemotron)(?=[-.:0-9]|$)/.exec(slug);
   if (known) return known[1];
   const alias = Object.hasOwn(policy.families ?? {},model) && policy.families[model];

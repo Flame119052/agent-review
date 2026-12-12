@@ -455,3 +455,13 @@ test('NVIDIA routes and Nemotron aliases stay out of synced and manually pinned 
   assert.deepEqual(options.map(o=>o.model),[pick.model]);
   for(const model of disabled) assert.throws(()=>validatePick(options,{instance:'b',model}),/ineligible/);
 });
+test('paid OpenCode Go is excluded even through another driver while free Zen stays selectable',()=>{
+  const free='opencode/mimo-v2.6-flash-free';
+  const paid='opencode-go/glm-5.4';
+  const entry=snapshot({...raw,driver:'pi',models:[{slug:paid},{slug:free}]});
+  assert.deepEqual(entry.models.map(m=>m.id),[free]);
+  assert.equal(snapshot({...raw,instanceId:'opencode-go'}),null);
+  const options=choices([entry,{...entry,models:[{id:paid,options:[]}]}],author,{allowed:['*']},{});
+  assert.deepEqual(options.map(o=>o.model),[free]);
+  assert.throws(()=>validatePick(options,{instance:entry.instance,model:paid}),/ineligible/);
+});
