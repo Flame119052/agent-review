@@ -4,7 +4,6 @@ import { tagDigest, validRepo, validSha } from '../review-target.mjs';
 import { choices, validatePick } from './catalog.mjs';
 
 export const context = 'Tess Review';
-export const exceptionDescription = pr => 'Owner exception for base '+pr.base;
 export const hash = input => createHash('sha256').update(input).digest('hex');
 export const visualPath = path => /(?:^|\/)(?:theme|ui|frontend|components|views|screens|styles|assets|renderer|mobile|web|desktop)\/|\.(?:[cm]?[jt]sx|css|scss|less|swift|vue|svelte|html?|svg|png|webp|storyboard|xib)$/i.test(path);
 
@@ -55,25 +54,30 @@ export async function cycle(pr, state, policy, io) {
       await io.fix(pr,author,report);
     }
   }
-  const edited = request?.digest && state.tag?.id===request.id && state.tag.digest!==request.digest;
-  if (request?.digest && state.tag?.id!==request.id) save({tag:{id:request.id,digest:request.digest}});
+  const prior=state.tag?.key===key ? state.tag : null;
+  const edited=prior && (!request || request.id<prior.id || (request.id===prior.id && request.digest!==prior.digest));
+  if (!edited && request?.digest && prior?.id!==request.id) save({tag:{key,id:request.id,digest:request.digest}});
   if (!io.ci(pr)) {
     if (!state.waiting) save({waiting:true});
     return publish('pending','Waiting for CI');
   }
-  if (state.bypass!==key && io.ownerException?.(pr))
-    save({bypass:key,bypassPending:null,waiting:true});
-  if (state.bypassPending === key) return publish('pending','Interrupted owner exception — confirm again');
-  if (edited && state.bypass!==key) return publish('pending','Edited review request — post a new tag');
+  if (io.ownerException?.(pr) || (state.bypassPending===key && state.bypassRetry && io.resumeException?.(pr,state.bypassRetry))) {
+    save({bypass:key,bypassPending:null,bypassRetry:null,waiting:false,done:null,pendingFix:null});
+    return 'owner bypass';
+  }
+  if (state.bypass===key) {
+    save({bypass:null,done:null,pendingFix:null});
+    return publish('pending','Owner exception no longer valid');
+  }
+  if (state.bypassPending===key) return publish('pending','Interrupted owner exception — confirm again');
+  if (edited) return publish('pending','Edited review request — post a new tag');
   if (state.waiting) {
     let restored;
-    if (state.bypass === key) restored = publish('success',exceptionDescription(pr));
-    else if (state.run === run && state.done) restored = state.done === 'changes needed'
+    if (state.run === run && state.done) restored = state.done === 'changes needed'
       ? publish('failure','Changes requested') : publish('success',state.done);
     if (restored !== 'superseded') save({waiting:false});
     if (restored) return restored;
   }
-  if (state.bypass === key) return 'owner bypass';
   if (state.run === run && state.done) {
     if (state.done === 'changes needed' && state.pendingFix) await tryFix(io.author(pr));
     return state.done;

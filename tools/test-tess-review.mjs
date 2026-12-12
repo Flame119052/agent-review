@@ -137,7 +137,7 @@ test('startup mode and model are read back before PR content reaches Tess',()=>{
   assert.doesNotMatch(JSON.stringify(calls),/private diff/);
 });
 test('an owner exception is bound to this PR, head and base only',async()=>{
-  const {io,state,events}=fixture();state.bypass=[1,base,head].join(':');
+  const {io,state,events}=fixture();io.ownerException=p=>p.head===head && p.base===base && p.number===1;
   assert.equal(await cycle(pr,state,policy,io),'owner bypass');
   await cycle({...pr,head:base},state,policy,io);
   assert.ok(events.includes('review'));
@@ -208,16 +208,19 @@ function mockGithub(t,fork=false) {
   const dir=mkdtempSync(join(tmpdir(),'tess-end-to-end-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   writeFileSync(join(dir,'b.json'),JSON.stringify(raw));
-  const posts=[], messages=[];
+  const posts=[], messages=[], requests=[];
   const settings={...policy,cacheDir:dir,authors:{1:{...author,head}}};
   const api=path=>{
     if (path==='repos/owner/app') return {full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'};
     if (path.includes('/contents/')) return null;
     if (path.endsWith('/pulls/1')) return {state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},
       head:{ref:'feature',sha:head,repo:{full_name:fork?'other/app':pr.repo}}};
-    if (path.includes('/files?')) return [[{filename:'src/logic.ts'}]];
+    if (path.includes('/compare/')) {
+      requests.push(path.slice('repos/owner/app/'.length));
+      return {files:[{filename:'src/logic.ts'}]};
+    }
     if (path.includes('/runs?')) return [{workflow_runs:[{head_sha:head,event:'pull_request',workflow_id:1,conclusion:'success'}]}];
-    if (path.includes('/comments?')) return [[{id:1,user:{login:'owner',type:'User'},created_at:'now',updated_at:'now',
+    if (path.includes('/comments?')) return [[...posts.filter(p=>p.body),{id:1,user:{login:'owner',type:'User'},created_at:'now',updated_at:'now',
       body:'@tess-review run '+head+' provider=b model=claude-3 effort=high'}]];
     if (path.includes('/statuses?')) return posts.filter(x=>x.context).reverse();
     throw Error(path);
@@ -226,10 +229,15 @@ function mockGithub(t,fork=false) {
   const run=(file,args,input)=>{
     if (file==='gh') {
       if (args[1]==='user') return '{"login":"owner"}';
-      if (args[1]==='repos/owner/app/pulls/1' && args.includes('Accept: application/vnd.github.diff')) return 'diff --git a/src/logic.ts b/src/logic.ts\n+return true';
+      if (args.includes('Accept: application/vnd.github.diff')) {
+        requests.push(args[1].slice('repos/owner/app/'.length));
+        return 'diff --git a/src/logic.ts b/src/logic.ts\n+return true';
+      }
       assert.equal(args[2],'POST');
-      posts.push(JSON.parse(input));
-      return '';
+      const user={type:'User',login:'owner'};
+      const post={...JSON.parse(input),id:posts.length+2,created_at:'now',updated_at:'now',user,creator:user};
+      posts.push(post);
+      return JSON.stringify(post);
     }
     assert.equal(file,'t3');
     if (args[1]==='start') {
@@ -243,7 +251,7 @@ function mockGithub(t,fork=false) {
     return JSON.stringify({threadId:'review',runId,status:'completed',reply:JSON.stringify(answer)});
   };
   const io={...github(settings,dir,api,run),save:()=>{}};
-  return {io,posts,messages,settings};
+  return {io,posts,messages,settings,requests};
 }
 test('GitHub tag through Tess and back publishes one report and the exact status',async t=>{
   const {io,posts,messages,settings}=mockGithub(t);
@@ -335,7 +343,7 @@ test('screenshots under an aliased folder must be distinct regular PNGs with com
   assert.throws(()=>validateProjects({project:root,reviewProject:alias}));
   assert.throws(()=>validateProjects({project:root,reviewProject:'relative'}));
   assert.throws(()=>validateProjects({}));
-  assert.throws(()=>validateProjects({project:tmpdir(),reviewProject:root}),/empty/);
+  assert.throws(()=>validateProjects({project:tmpdir(),reviewProject:root}),/nested/);
 });
 test('approaches require a real issue, trusted bot, valid identifiers and independent model and driver',()=>{
   const record={issue:2,comment:3,head};
@@ -361,10 +369,10 @@ test('GitHub sanitizes reports, refuses unsafe comparisons and finds prior statu
   const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'}:
     path.includes('/contents/')?null:
     path.endsWith('/pulls/1')?{state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},head:{sha:head}}:
-    path.includes('/files?')?[[{filename:'app.js'}]]:[[],[{context:'Tess Review',target_url:pr.url,state:'success',description:'Passed'}]];
+    path.includes('/compare/')?{files:[{filename:'app.js'}]}:[[],[{context:'Tess Review',target_url:pr.url,state:'success',description:'Passed'}]];
   let diff;
   const io=github(policy,'/tmp',api,(_,args,input)=>{
-    if(args[1]==='repos/owner/app/pulls/1') return diff;
+    if(args[1]==='repos/owner/app/compare/'+base+'...'+head) return diff;
     posts.push(JSON.parse(input));
   });
   io.status(pr,'success','Passed');
@@ -492,9 +500,10 @@ test('absent cache, invalid authors and a nonempty review workspace fail closed'
   assert.deepEqual(catalog(join(root,'missing')),[]);
   assert.deepEqual(choices([snapshot(raw)],{...author,model:{}},policy,{}),[]);
   const room=mkdtempSync(join(root,'room-'));
-  validateProjects({project:root,reviewProject:room});
+  const project=mkdtempSync(join(root,'author-'));
+  validateProjects({project,reviewProject:room});
   writeFileSync(join(room,'.env'),'fixture');
-  assert.throws(()=>validateProjects({project:root,reviewProject:room}),/empty/);
+  assert.throws(()=>validateProjects({project,reviewProject:room}),/empty/);
 });
 test('a push during verdict publication cannot strand the previous run',async()=>{
   for(const result of ['approve','changes needed']){
@@ -512,8 +521,8 @@ test('an audited exception survives a failed status write and is retried without
   const status=io.status;
   io.status=()=>{throw Error('offline')};
   assert.throws(()=>io.bypass(live,'Owner checked locally',patch=>Object.assign(state,patch)),/offline/);
-  assert.equal(state.bypass,[1,base,head].join(':'));
-  assert.equal(state.waiting,true);
+  assert.equal(state.bypassPending,[1,base,head].join(':'));
+  assert.ok(state.bypassRetry);
   io.status=status;
   await cycle(live,state,settings,io);
   assert.equal(posts.length,2);
@@ -543,7 +552,7 @@ test('GitHub uses canonical repository names and compares owner logins without c
     if(path==='repos/OWNER/APP') return {full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'};
     assert.ok(path.startsWith('repos/owner/app/'));
     if(path.includes('/contents/')) return null;
-    if(path.includes('/files?')) return [[{filename:'src/app.ts'}]];
+    if(path.includes('/compare/')) return {files:[{filename:'src/app.ts'}]};
     return {state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},
       head:{sha:head,ref:'feat',repo:{full_name:pr.repo}}};
   };
@@ -562,7 +571,7 @@ test('a trusted no-CI repository still requires a reviewer for documentation',()
   const api=path=>{
     if(path==='repos/owner/app') return {full_name:pr.repo,private:false,owner:{type:'User'},default_branch:'main'};
     if(path.includes('/contents/')) return {type:'file',encoding:'base64',content:Buffer.from('{"requireCi":false}').toString('base64')};
-    if(path.includes('/files?')) return [[{filename:'guide.md'}]];
+    if(path.includes('/compare/')) return {files:[{filename:'guide.md'}]};
     if(path.endsWith('/pulls/1')) return {state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},head:{sha:head}};
     throw Error('Unexpected CI query');
   };
@@ -645,4 +654,68 @@ test('a changed tag with the same timestamp cannot select a different reviewer o
   io.ci=()=>true;
   await cycle(pr,state,policy,io);
   assert.ok(!events.includes('review'));
+});
+
+test('an observed owner tag cannot silently disappear or fall back to an older tag',async()=>{
+  for(const change of ['edit','delete','older']) {
+    const {io,state,events}=fixture();
+    const tag={id:19,user:{type:'User',login:'owner'},created_at:'now',updated_at:'now',body:'@review run '+head};
+    let comments=[tag];
+    io.request=()=>manualRequest(comments,'owner',head);
+    io.ci=()=>false;
+    await cycle(pr,state,policy,io);
+    comments=change==='edit'?[{...tag,updated_at:'later'}]:change==='delete'?[]:[{...tag,id:18}];
+    io.ci=()=>true;
+    await cycle(pr,state,policy,io);
+    assert.equal(events.at(-1),'pending');
+    assert.ok(!events.includes('review'));
+    comments=[{...tag,id:20}];
+    await cycle(pr,state,policy,io);
+    assert.ok(events.includes('review'));
+  }
+});
+test('an empty child of the author project cannot serve as a review room',t=>{
+  const root=mkdtempSync(join(tmpdir(),'nested-room-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const room=mkdtempSync(join(root,'room-'));
+  assert.throws(()=>validateProjects({project:root,reviewProject:room}),/distinct|nested/);
+  assert.throws(()=>validateProjects({project:room,reviewProject:root}),/distinct|nested/);
+});
+test('a newer failure, deleted audit or edited audit invalidates even a cached exception',async t=>{
+  for(const change of ['failure','delete','edit','same-second']) {
+    const {io,posts,settings}=mockGithub(t);
+    const live=io.load(1),state={};
+    io.bypass(live,'Checked locally',patch=>Object.assign(state,patch));
+    posts[1].creator={type:'User',login:'owner'};
+    assert.ok(io.ownerException(live));
+    if(change==='failure') posts.push({...posts[1],state:'failure'});
+    if(change==='delete') posts.shift();
+    if(change==='edit') posts[0].updated_at='later';
+    if(change==='same-second') posts[0].body+=' changed';
+    assert.equal(io.ownerException(live),false);
+    await cycle(live,state,settings,io);
+    assert.notEqual(posts.at(-1).state,'success');
+  }
+});
+test('the comparison is pinned for both file classification and reviewer input',async t=>{
+  const {io,settings,requests}=mockGithub(t,true);
+  await cycle(io.load(1),{},settings,io);
+  assert.deepEqual(requests,['compare/'+base+'...'+head+'?per_page=1','compare/'+base+'...'+head]);
+});
+
+test('a repository has one configuration independent of casing',async()=>{
+  const {configuredTargets}=await import('./tess-review/cli.mjs');
+  const target={...policy,cacheDir:'/other'};
+  assert.deepEqual(configuredTargets([target],'OWNER/APP'),[target]);
+  assert.throws(()=>configuredTargets([target,{...target,repo:'Owner/App'}]),/Duplicate/);
+});
+test('the raw GitHub command preserves trailing spaces and line endings',async()=>{
+  const {command}=await import('./tess-review/tess.mjs');
+  const dir=mkdtempSync(join(tmpdir(),'review-command-'));
+  const old=process.env.PATH;
+  try {
+    writeFileSync(join(dir,'gh'),"#!/bin/sh\nprintf 'line  \\n'\n",{mode:0o700});
+    process.env.PATH=dir;
+    assert.equal(command('gh',[]),'line  \n');
+  } finally { process.env.PATH=old; rmSync(dir,{recursive:true,force:true}); }
 });

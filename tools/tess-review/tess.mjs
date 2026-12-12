@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { resolve, isAbsolute } from 'node:path';
+import { resolve, isAbsolute, relative, sep } from 'node:path';
 import { gateMessage, gateReply, threadModeProblem } from '../review-watch/watch.mjs';
 import { hash } from './cycle.mjs';
 
@@ -11,7 +11,8 @@ export function tessEnvironment(env) {
 
 export function command(file, args, input, timeout = 30000) {
   try {
-    return execFileSync(file,args,{ env:file==='t3'?tessEnvironment(process.env):process.env, input, encoding:'utf8', timeout, maxBuffer:16e6, stdio:['pipe','pipe','pipe'] }).trim();
+    const output=execFileSync(file,args,{ env:file==='t3'?tessEnvironment(process.env):process.env, input, encoding:'utf8', timeout, maxBuffer:16e6, stdio:['pipe','pipe','pipe'] });
+    return file==='gh' ? output : output.trim();
   } catch { throw Error(file + ' failed or timed out'); }
 }
 
@@ -50,9 +51,14 @@ export function authorOf(threads,pr) {
 
 export function validateProjects(policy) {
   const paths=[policy.project,policy.reviewProject];
-  if (paths.some(path=>typeof path !== 'string' || !isAbsolute(path)) ||
-      new Set(paths.map(path=>realpathSync(path))).size !== 2)
+  if (paths.some(path=>typeof path !== 'string' || !isAbsolute(path)))
     throw Error('Choose distinct absolute author and review project directories');
+  const [project,room]=paths.map(path=>realpathSync(path));
+  const contains=(parent,child)=>{
+    const rel=relative(parent,child);
+    return !isAbsolute(rel) && rel!=='..' && !rel.startsWith('..'+sep);
+  };
+  if (contains(project,room) || contains(room,project)) throw Error('Projects must be distinct and not nested');
   if (readdirSync(policy.reviewProject).length) throw Error('The review project must be empty');
 }
 

@@ -70,17 +70,28 @@ export function lockReview(dir,lock) {
   mkdirSync(lock,{mode:0o700});
 }
 
+export function configuredTargets(repositories,repo) {
+  const seen=new Set();
+  for (const target of repositories) {
+    if (!validRepo(target.repo) || !target.owner) throw Error('Invalid target');
+    const name=target.repo.toLowerCase();
+    if (seen.has(name)) throw Error('Duplicate repository in Tess Review configuration');
+    seen.add(name);
+  }
+  return repositories.filter(p=>!repo || p.repo.toLowerCase()===repo.toLowerCase());
+}
+
 export async function main([cmd,repo,num,sha,...reason]) {
   const root=resolve(process.env.TESS_REVIEW_HOME || join(homedir(),'.config','tess-review'));
-  if (cmd==='providers') return console.log(JSON.stringify(catalog(),null,2));
+  if (cmd==='providers' && !repo) return console.log(JSON.stringify(catalog(),null,2));
   if (cmd==='ruleset') return console.log(JSON.stringify(ruleset(),null,2));
-  if (!['inspect','tick','bypass'].includes(cmd)) throw Error('Use providers, ruleset, inspect, tick or bypass');
+  if (!['inspect','tick','bypass','providers'].includes(cmd)) throw Error('Use providers, ruleset, inspect, tick or bypass');
   if (cmd==='tick') requireHostedRunner(process.env);
   const config=read(join(root,'config.json'));
-  const targets=config.repositories.filter(p=>!repo || p.repo.toLowerCase()===repo.toLowerCase());
+  const targets=configuredTargets(config.repositories,repo);
   if (!targets.length || (cmd==='bypass' && (!repo || !num))) throw Error('Choose a configured repository and pull request');
   for (const policy of targets) {
-    if (!validRepo(policy.repo) || !policy.owner) throw Error('Invalid target');
+    if (cmd==='providers') return console.log(JSON.stringify(catalog(policy.cacheDir),null,2));
     const dir=join(root,policy.repo);
     let io, numbers;
     try {
