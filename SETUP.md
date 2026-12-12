@@ -1,4 +1,8 @@
-# Set up Agent Review
+# Set up Tess Review
+
+[Tess Review](docs/tess-review.md) adds a GitHub-hosted review cycle. Use the existing `@tess-review pr` connector with `machine=github` while the automatic workflow is being integrated. The `providers` command only reads provider metadata.
+
+## Existing GitHub connector
 
 Run these commands with GitHub CLI signed in as an administrator of `Flame119052/agent-review`. Commands headed by `gh secret set` ask you for the value. Paste the value into the prompt or send a credential file on standard input.
 
@@ -8,7 +12,7 @@ Create three fine-grained GitHub tokens. Give each the smallest repository selec
 
 | Token | Repository selection | Permissions |
 | --- | --- | --- |
-| `REVIEW_TARGET_TOKEN` | Agent Review and the repositories you want it to review | Contents read, Actions read, Issues write, Pull requests write |
+| `REVIEW_TARGET_TOKEN` | Agent Review and the repositories you want it to review | Contents read, Actions read, Issues write, Pull requests write. Add Commit statuses write only for automatic Tess Review targets |
 | `CODEX_SECRET_ROTATOR_TOKEN` | Agent Review only | Secrets read and write |
 | `AGENT_REVIEW_DISPATCH_TOKEN` | Agent Review only | Contents write, required by GitHub’s dispatch endpoint |
 
@@ -123,7 +127,7 @@ Keep this table handy when rotating any credential so you know which local tools
 | `OPENCODE_API_KEY` | Copied from local OpenCode credential store (`~/.local/share/opencode/opencode.db`, `opencode-go`) | **Shared** with OpenCode Go on your local machines (and any Cloudflare Worker using the same Go key). | Rotating this key in the OpenCode console requires updating both your local OpenCode login and `gh secret set OPENCODE_API_KEY -R Flame119052/agent-review` (plus any Worker using it). |
 | `ZHIPU_API_KEY` | Copied from local OpenCode credential store (`~/.local/share/opencode/opencode.db`, `zai-coding-plan`) | **Shared** with Z.ai Coding Plan in local OpenCode / ZCode. | Rotating in the Z.ai console requires updating both local OpenCode and `gh secret set ZHIPU_API_KEY -R Flame119052/agent-review`. |
 | `SARVAM_API_KEY` | Copied from local OpenCode config (`~/.config/opencode/opencode.jsonc`, `sarvam`) | **Shared** with Sarvam in local OpenCode. | Rotating in the Sarvam console requires updating both `~/.config/opencode/opencode.jsonc` and `gh secret set SARVAM_API_KEY -R Flame119052/agent-review`. |
-| `REVIEW_TARGET_TOKEN` | Fine-grained GitHub PAT (all repos: Actions/Contents read; Issues/PRs read-write) | **Hub-only** | Regenerate/replace in GitHub Developer Settings, then `gh secret set REVIEW_TARGET_TOKEN -R Flame119052/agent-review`. |
+| `REVIEW_TARGET_TOKEN` | Fine-grained GitHub PAT for the hub and selected targets with Actions and Contents read, Issues and Pull requests write. Automatic Tess Review also needs Commit statuses write on selected targets | **Hub-only** | Regenerate/replace in GitHub Developer Settings, then `gh secret set REVIEW_TARGET_TOKEN -R Flame119052/agent-review`. |
 | `CODEX_SECRET_ROTATOR_TOKEN` | Fine-grained GitHub PAT (`agent-review` only: Actions read, Secrets read-write; stored in `main`-only `codex-refresh` env) | **Hub-only** | Regenerate/replace in GitHub Developer Settings, then `gh secret set CODEX_SECRET_ROTATOR_TOKEN -R Flame119052/agent-review --env codex-refresh`. |
 | `AGENT_REVIEW_DISPATCH_TOKEN` | Fine-grained GitHub PAT (`agent-review` only: Contents read-write; stored in each **calling** repo) | **Shared across calling repos** | Regenerate/replace, then update `AGENT_REVIEW_DISPATCH_TOKEN` in each connected calling repo. |
 

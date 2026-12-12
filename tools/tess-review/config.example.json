@@ -1,0 +1,15 @@
+{
+  "repositories": [{
+    "repo": "OWNER/REPO",
+    "owner": "OWNER",
+    "project": "/absolute/path/to/project",
+    "reviewProject": "/absolute/path/to/empty-review-project",
+    "only": [],
+    "autoReview": true,
+    "autoFix": true,
+    "maxFixes": 2,
+    "allowed": ["*"],
+    "strong": ["claudeAgent/claude-opus-5-5", "codex/gpt-6.3-astra"],
+    "vision": ["claudeAgent/claude-opus-5-5", "codex/gpt-6.3-astra", "antigravity/gemini-4-neon"]
+  }]
+}

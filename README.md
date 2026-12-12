@@ -1,4 +1,8 @@
-# Agent Review
+# Tess Review
+
+[Tess Review](docs/tess-review.md) adds a GitHub-hosted review cycle. Use the existing `@tess-review pr` connector with `machine=github` while the automatic workflow is being integrated. The `providers` command only reads provider metadata.
+
+## Existing GitHub connector
 
 Tag a pull request or an issue to get a read-only AI review. The hub reads the request from GitHub, checks who asked and what commit passed CI, then posts the result back to the same conversation.
 

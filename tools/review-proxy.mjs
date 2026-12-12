@@ -19,7 +19,7 @@
 // ready file. The parent kills this process when the CLI exits.
 import { createServer, request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -260,7 +260,10 @@ function main() {
     process.exit(1);
   }
   createReviewProxy(config).then((proxy) => {
-    writeFileSync(readyPath, proxy.url, { mode: 0o600 });
+    // The parent reads the URL as soon as the ready file exists.
+    const pending = readyPath + '.' + process.pid + '.tmp';
+    writeFileSync(pending, proxy.url, { mode: 0o600, flag: 'wx' });
+    renameSync(pending, readyPath);
     // The parent kills this process when the reviewer exits; until then it serves one review and nothing else.
     const stop = () => { proxy.close().then(() => process.exit(0)); };
     process.on('SIGTERM', stop);

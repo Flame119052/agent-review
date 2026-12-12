@@ -1,5 +1,7 @@
 # Review rules
 
+[Tess Review](tess-review.md) adds a GitHub-hosted review cycle. Use the existing `@tess-review pr` connector with `machine=github` while the automatic workflow is being integrated. The `providers` command only reads provider metadata.
+
 ## Choosing a reviewer
 
 Plans only. The agent decides; the job only checks and runs the provider and model in the tag. Nothing is substituted when the chosen model is disallowed, too weak for a sensitive change, out of quota, or from the author’s provider. Antigravity runs on the GitHub-hosted path.
@@ -11,11 +13,11 @@ The hub reads `.github/review.json` from the target’s default branch. Without 
 | Setting | Effect |
 | --- | --- |
 | `sensitivePaths` | Adds exact paths, directory prefixes, and globs such as `packages/*/credentials/**`. The hub also treats workflows and common security, auth, infrastructure, and signing paths as sensitive. |
-| `docsOnlyExtensions` | Replaces the default list of `.md`, `.mdx`, `.rst`, and `.adoc`. |
+| `docsOnlyExtensions` | Defaults to `.md`, `.mdx`, `.rst`, and `.adoc`. A custom list may select these extensions and `.txt`. Other extensions require review. |
 | `requireCi` | Defaults to `true`. The latest `check.yml` pull request run on the head must pass where that workflow exists on the default branch. Otherwise the latest pull request run of each workflow reported for the exact head must pass, with at least one run. Set `false` only for a repository without a CI requirement. Docs-only changes then use a reviewer too. |
 | `models` or `agents` | Restricts the built-in catalog. Use `models.allowed` or `agents.allowed` with provider keys and model lists. Existing top-level `allowed`, `strong`, and `efforts` work too. |
 | `caps` | Overrides the matching fields in the hub catalog. |
-| `omitDiffPaths` | Adds generated or vendored paths to omit from the inline diff. Sensitive matches get a bounded excerpt and a notice to inspect the original file in the copy. |
+| `omitDiffPaths` | Adds generated or vendored paths to omit from the inline diff. The manual connector provides a bounded excerpt for sensitive matches and directs the reviewer to the original file. The automatic cycle stops for manual review on sensitive matches. |
 
 ## How to update this configuration
 

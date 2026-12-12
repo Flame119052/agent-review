@@ -204,7 +204,7 @@ export const proxiedProviders = ['claude', 'codex'];
 // The OpenCode agent file and the checked-in provider config decide what the OpenCode reviewer may do, so loosening
 // either is a security change. Neither is a docs-only path.
 const reviewerPolicy = ['tools/opencode-reviewer.md', 'tools/opencode-config.json'];
-const matchesPath = (path, rule) => Boolean(rule) && (path === rule
+export const matchesPath = (path, rule) => Boolean(rule) && (path === rule
   || (rule.endsWith('/') && path.startsWith(rule))
   || (!/[?*{\[]/.test(rule) && path.startsWith(`${rule}/`))
   || matchesGlob(path, rule));
