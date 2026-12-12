@@ -43,7 +43,7 @@ const providerDetails = {
 export const providerKeys = {
   claude: ['CLAUDE_CODE_OAUTH_TOKEN'],
   codex: ['CODEX_AUTH_JSON'],
-  opencode: ['OPENCODE_API_KEY', 'ZHIPU_API_KEY', 'NVIDIA_API_KEY', 'SARVAM_API_KEY'],
+  opencode: ['OPENCODE_API_KEY', 'ZHIPU_API_KEY', 'SARVAM_API_KEY'],
   antigravity: ['AGY_OAUTH_TOKEN'],
 };
 
@@ -54,12 +54,12 @@ export const opencodeConnectorKey = {
   'opencode/': null,
   'opencode-go/': 'OPENCODE_API_KEY',
   'zai-coding-plan/': 'ZHIPU_API_KEY',
-  'nvidia/': 'NVIDIA_API_KEY',
   'sarvam/': 'SARVAM_API_KEY',
 };
 
 export function opencodeKeyForModel(model) {
   const id = String(model || '');
+  if (/nvidia|nemotron/i.test(id)) throw new Error('This reviewer is disabled');
   const prefixes = Object.keys(opencodeConnectorKey)
     .filter((prefix) => id.startsWith(prefix))
     .sort((left, right) => right.length - left.length);
@@ -2492,7 +2492,7 @@ export function looksSecret(text) {
 
 // The patterns above only know some key shapes. Provider keys (OpenCode, Cursor, Codex) have their own, so also refuse
 // any review that quotes the value of a key this job is holding, GH_TOKEN included.
-export const heldSecretNames = ['GH_TOKEN', 'GITHUB_TOKEN', ...Object.values(providerKeys).flat()];
+export const heldSecretNames = ['NVIDIA_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', ...Object.values(providerKeys).flat()];
 
 export function heldSecrets(env = process.env) {
   const values = [];

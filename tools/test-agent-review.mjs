@@ -1631,11 +1631,7 @@ test('the OpenCode agent denies everything outside reading the copy', () => {
 const addedOpencodeModels = [
   'opencode/deepseek-v4.1-flash-free',
   'opencode/mimo-v2.6-flash-free',
-  'opencode/nemotron-3.5-super-vl-free',
   'opencode/big-pickle',
-  'nvidia/nvidia/nemotron-3-ultra-550b-a55b',
-  'nvidia/z-ai/glm-5.3-flash',
-  'nvidia/minimaxai/minimax-m3.1-flash',
   'sarvam/glm5.3',
   'sarvam/glm5.3-flash',
   'sarvam/gemma4',
@@ -1648,13 +1644,12 @@ test('new OpenCode models have a cost and a share, and none of them is strong', 
   assert.deepEqual(zen, [
     'opencode/deepseek-v4.1-flash-free',
     'opencode/mimo-v2.6-flash-free',
-    'opencode/nemotron-3.5-super-vl-free',
     'opencode/big-pickle',
   ]);
   assert.deepEqual(new Set(config.strong), new Set(['gpt-6.2-sol', 'zai-coding-plan/glm-5.4', 'zai-coding-plan/glm-5.3', 'claude-opus-5-5', 'gemini-4-neon']));
   assert.ok(!config.allowed.codex.includes('gpt-6.1-sol'));
   assert.ok(!config.allowed.opencode.some((id) => id.startsWith('opencode-go/')));
-  assert.ok(!config.allowed.opencode.includes('nvidia/deepseek-ai/deepseek-v4.1-flash'));
+  assert.doesNotMatch(JSON.stringify(config.allowed), /nvidia|nemotron/i);
   assert.ok(!config.allowed.opencode.includes('zai-coding-plan/glm-5.3-highspeed'));
   for (const id of addedOpencodeModels) {
     assert.ok(config.allowed.opencode.includes(id), `${id} is allowed`);
@@ -1672,7 +1667,7 @@ test('the checked-in OpenCode config is providers only and holds no literal key'
   assert.deepEqual(Object.keys(parsed).sort(), ['$schema', 'providers']);
   assert.equal(parsed.$schema, 'https://opencode.ai/config.json');
   assert.equal(raw.match(/"(agent|permission|plugin|mcp|instructions)"/), null);
-  assert.equal(parsed.providers.nvidia.settings.headerTimeout, 600000);
+  assert.equal(parsed.providers.nvidia, undefined);
   assert.equal(parsed.providers.sarvam.name, 'Sarvam');
   assert.equal(parsed.providers.sarvam.package, '@opencode/ai/providers/openai-compatible');
   assert.equal(parsed.providers.sarvam.settings.baseURL, 'https://api.sarvam.ai/v2');
@@ -1690,10 +1685,10 @@ test('the review workflow gates each OpenCode secret by model prefix and copies 
   assert.match(install, /cp tools\/opencode-config\.json "\$HOME\/\.config\/opencode\/opencode\.json"/);
   assert.match(install, /cp tools\/opencode-reviewer\.md "\$HOME\/\.config\/opencode\/agents\/tess-reviewer\.md"/);
   const run = stepBlock(review, 'Run read-only reviewer');
+  assert.doesNotMatch(run, /NVIDIA_API_KEY/);
   const gates = {
     OPENCODE_API_KEY: 'opencode-go/',
     ZHIPU_API_KEY: 'zai-coding-plan/',
-    NVIDIA_API_KEY: 'nvidia/',
     SARVAM_API_KEY: 'sarvam/',
   };
   for (const [name, prefix] of Object.entries(gates)) {
@@ -1755,14 +1750,14 @@ test('both OpenCode launch paths forward one connector key and fail closed other
   assert.equal(opencodeKeyForModel('opencode/big-pickle'), null);
   assert.equal(opencodeKeyForModel('opencode-go/deepseek-v4-pro'), 'OPENCODE_API_KEY');
   assert.equal(opencodeKeyForModel('zai-coding-plan/glm-5.3-highspeed'), 'ZHIPU_API_KEY');
-  assert.equal(opencodeKeyForModel('nvidia/nvidia/nemotron-3-ultra-550b-a55b'), 'NVIDIA_API_KEY');
+  assert.throws(() => opencodeKeyForModel('opencode/nemotron-3.5-super-vl-free'), /disabled/);
   assert.equal(opencodeKeyForModel('sarvam/sarvam-105b'), 'SARVAM_API_KEY');
   assert.equal(opencodeConnectorKey['opencode/'], null);
   assert.throws(() => opencodeKeyForModel('openai/gpt'), /no connector key mapping/);
   assert.throws(() => opencodeKeyForModel(''), /no connector key mapping/);
   assert.throws(() => reviewerEnv({ HOME: '/h' }, 'opencode', null, 'mystery/model'), /no connector key mapping/);
   assert.doesNotThrow(() => assertOpencodeConnector('opencode/deepseek-v4.1-flash-free', {}));
-  assert.throws(() => assertOpencodeConnector('nvidia/z-ai/glm-5.3-flash', { NVIDIA_API_KEY: '   ' }), /NVIDIA_API_KEY is missing/);
+  assert.throws(() => assertOpencodeConnector('nvidia/z-ai/glm-5.3-flash', { NVIDIA_API_KEY: '   ' }), /disabled/);
   assert.throws(() => assertOpencodeConnector('sarvam/glm5.3', {}), /SARVAM_API_KEY is missing/);
 
   const home = opencodeFixture();
@@ -1779,7 +1774,6 @@ test('both OpenCode launch paths forward one connector key and fail closed other
   const cases = [
     ['opencode/big-pickle', null],
     ['opencode/deepseek-v4.1-flash-free', null],
-    ['nvidia/deepseek-ai/deepseek-v4.1-flash', 'NVIDIA_API_KEY'],
     ['sarvam/glm5.3', 'SARVAM_API_KEY'],
     ['opencode-go/qwen4-max', 'OPENCODE_API_KEY'],
     ['zai-coding-plan/glm-5.3-highspeed', 'ZHIPU_API_KEY'],
@@ -1803,7 +1797,7 @@ test('both OpenCode launch paths forward one connector key and fail closed other
       }
     }
 
-    for (const [model, name] of [['nvidia/minimaxai/minimax-m3.1-flash', 'NVIDIA_API_KEY'], ['sarvam/gemma4', 'SARVAM_API_KEY']]) {
+    for (const [model, name] of [['zai-coding-plan/glm-5.4', 'ZHIPU_API_KEY'], ['sarvam/gemma4', 'SARVAM_API_KEY']]) {
       const bare = { ...parent, [name]: '' };
       let syncCalls = 0;
       assert.throws(() => cliInvocation('opencode', model, 'prompt', '', '/w', {
@@ -1841,7 +1835,7 @@ test('the OpenCode config check rejects a changed file or a stray config', () =>
   try {
     assert.doesNotThrow(() => assertOpencodeConfig(home.configDir));
     const jsonPath = join(home.configDir, 'opencode.json');
-    writeFileSync(jsonPath, `${readFileSync(jsonPath, 'utf8').replace('600000', '1')}`);
+    writeFileSync(jsonPath, `${readFileSync(jsonPath, 'utf8').replace('api.sarvam.ai', 'example.invalid')}`);
     assert.throws(() => assertOpencodeConfig(home.configDir), /differs from tools\/opencode-config\.json/);
     writeFileSync(jsonPath, home.source);
     writeFileSync(join(home.configDir, 'opencode.jsonc'), '{}\n');
