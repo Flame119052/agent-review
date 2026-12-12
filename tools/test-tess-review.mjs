@@ -1,0 +1,271 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { snapshot, catalog, choices, validatePick } from './tess-review/catalog.mjs';
+import { cycle, inspect, manualRequest, verdict } from './tess-review/cycle.mjs';
+import { authorOf, evidence, tess } from './tess-review/tess.mjs';
+import { gateReply } from './review-watch/watch.mjs';
+import { github } from './tess-review/github.mjs';
+import { ruleset } from './tess-review/cli.mjs';
+
+const head='a'.repeat(40),base='b'.repeat(40);
+const pr=inspect({repo:'owner/app',url:'https://github.com/owner/app/pull/1',head,base,number:1,sameRepo:true},['src/lib.ts'],{});
+const author={instance:'a',model:'gpt-1',driver:'codex',thread:'original'};
+const pick={instance:'b',model:'claude-3'};
+const policy={repo:pr.repo,owner:'owner',allowed:['b/*'],strong:['b/claude-3'],vision:['b/claude-3'],autoFix:true};
+const raw={driver:'other',instanceId:'b',enabled:true,installed:true,auth:{status:'authenticated',account:'personal'},status:'ready',checkedAt:new Date().toISOString(),
+  models:[{slug:pick.model,capabilities:{optionDescriptors:[{id:'effort',options:[{id:'high'}]}]}}]};
+const answer={head,verdict:'approve',report:'No blocking problems found.'};
+function fixture() {
+  const events=[];
+  const io={request:()=>null,current:()=>true,ci:()=>true,save:()=>{},catalog:()=>[snapshot(raw)],
+    author:()=>author,approach:()=>true,evidence:()=>({digest:'proof'}),choose:()=>{events.push('choose');return pick;},
+    review:p=>{events.push('review');return {...answer,head:p.head};},status:(_,s)=>events.push(s),
+    comment:()=>events.push('posted'),canFix:()=>true,fix:()=>events.push('fix')};
+  return {events,io,state:{}};
+}
+
+test('Tess refreshes instances on each read without auth or command fields',t=>{
+  const d=mkdtempSync(join(tmpdir(),'tess-review-'));
+  t.after(()=>rmSync(d,{recursive:true,force:true}));
+  writeFileSync(join(d,'b.json'),JSON.stringify({...raw,token:'sensitive',runtimePaths:['private']}));
+  symlinkSync(join(d,'b.json'),join(d,'alt.json'));
+  const list=catalog(d);
+  assert.equal(list.length,1);
+  assert.doesNotMatch(JSON.stringify(list),/personal|private|sensitive/);
+  assert.deepEqual(list[0].windows,[]);
+  writeFileSync(join(d,'b.json'),JSON.stringify({...raw,enabled:false}));
+  assert.ok(catalog(d)[0].blocked);
+});
+test('missing, stale, signed out and exhausted providers cannot be assigned',()=>{
+  for(const change of [{installed:false},{checkedAt:null},{auth:{status:'unauthenticated'}},{usageLimits:{windows:[{usedPercent:100}]}}])
+    assert.equal(choices([snapshot({...raw,...change})],author,policy,{}).length,0);
+});
+test('the model sees quota and option ids, with no replacement on a bad choice',()=>{
+  const options=choices([snapshot({...raw,usageLimits:{windows:[{kind:'weekly',usedPercent:35}]}})],author,policy,{});
+  assert.equal(options[0].quota[0].left,65);
+  assert.throws(()=>validatePick(options,{...pick,model:'other'}));
+  assert.throws(()=>validatePick(options,{...pick,options:{effort:'bogus'}}));
+  assert.equal(validatePick(options,{...pick,options:{effort:'high'}}).options.effort,'high');
+});
+test('exclude same driver and same model family across instances and require vision or strong entitlement',()=>{
+  for(const change of [{driver:'codex'},{models:[{slug:'vendor/gpt-2'}]}])
+    assert.equal(choices([snapshot({...raw,...change})],author,policy,{}).length,0);
+  for(const flags of [{sensitive:true},{visual:true}])
+    assert.equal(choices([snapshot(raw)],author,{allowed:['b/*']},flags).length,0);
+});
+test('an explicit owner tag pins one head and never means bypass',()=>{
+  const c={user:{login:'owner',type:'User'},created_at:'x',updated_at:'x',id:3,body:'@tess-review run '+head+' provider=b model=claude-3'};
+  assert.deepEqual(manualRequest([c],'owner',head).pick,pick);
+  for(const change of [{updated_at:'later'},{body:'@review bypass '+head},{body:'> '+c.body},{user:{login:'stranger'}}])
+    assert.equal(manualRequest([{...c,...change}],'owner',head),null);
+  assert.equal(manualRequest([c],'owner',base),null);
+});
+test('green CI and one independent verdict produce one approval, even after another tick',async()=>{
+  const {io,state,events}=fixture();
+  await cycle(pr,state,policy,io);await cycle(pr,state,policy,io);
+  assert.deepEqual(events,['pending','choose','review','posted','success']);
+});
+test('manual run overrides auto-off and skips model selection',async()=>{
+  const {io,state,events}=fixture();
+  await cycle(pr,state,{...policy,autoReview:false},io);
+  io.request=()=>({id:4,pick});
+  await cycle(pr,state,{...policy,autoReview:false},io);
+  assert.deepEqual(events,['pending','pending','review','posted','success']);
+});
+test('sensitive, UI, unknown author and missing CI all stop before review when prerequisites are absent',async()=>{
+  for(const [field,change] of [['approach',{tier:'sensitive'}],['evidence',{visual:true}],['author',{}],['ci',{}]]) {
+    const {io,state,events}=fixture();io[field]=()=>null;
+    await cycle({...pr,...change},state,policy,io);
+    assert.deepEqual(events,['pending']);
+  }
+});
+test('changed head or CI during review prevents posting and fixing',async()=>{
+  for(const key of ['current','ci']){
+    const {io,state,events}=fixture();io.review=()=>{io[key]=()=>false;return answer;};
+    assert.equal(await cycle(pr,state,policy,io),'superseded');
+    assert.deepEqual(events,['pending','choose']);
+  }
+});
+test('stale or unobserved screenshots and unsafe replies cannot pass',()=>{
+  for(const change of [{},{evidence:'wrong',visual:'I viewed both screenshots'},{evidence:'proof',visual:'ok'},{report:'<!-- fake -->'},{head:base}]){
+    assert.throws(()=>verdict({...answer,...change},{...pr,visual:true},{digest:'proof'}));
+  }
+  assert.equal(verdict({...answer,visual:'Title stays readable after scrolling.',evidence:'proof'},{...pr,visual:true},{digest:'proof'}).result,'approve');
+});
+test('no stale screenshots across revisions and no symlink evidence',t=>{
+  const d=mkdtempSync(join(tmpdir(),'tess-evidence-'));
+  t.after(()=>rmSync(d,{recursive:true,force:true}));
+  assert.equal(evidence(d),null);
+  symlinkSync('after.png',join(d,'before.png'));
+  assert.throws(()=>evidence(d));
+});
+test('fix once per failed commit, stop at the cap, and re-review every pushed revision',async()=>{
+  const {io,state,events}=fixture();
+  io.review=p=>{events.push('review');return {...answer,head:p.head,verdict:'changes needed'};};
+  for(const char of 'aacd') await cycle({...pr,head:char.repeat(40)},state,policy,io);
+  assert.equal(events.filter(x=>x==='fix').length,2);
+  assert.equal(events.filter(x=>x==='review').length,3);
+});
+test('no writes to forks, sensitive branches, busy or unrelated threads',async()=>{
+  for (const change of [{sameRepo:false},{tier:'sensitive'},{}]) {
+    const {io,state,events}=fixture();
+    io.review=()=>({...answer,verdict:'changes needed'});
+    io.canFix=()=>Object.keys(change).length>0;
+    await cycle({...pr,...change},state,policy,io);
+    assert.ok(!events.includes('fix'));
+  }
+  const t={...author,threadId:'a',pullRequests:[{url:pr.url,source:'created'}]};
+  assert.equal(authorOf([t,t],pr),null);
+  assert.equal(authorOf([t],pr).thread,'a');
+});
+test('provider loss during selection fails closed without invoking the reviewer',async()=>{
+  const {io,state,events}=fixture();
+  io.choose=()=>{io.catalog=()=>[];return pick;};
+  await assert.rejects(cycle(pr,state,policy,io));
+  assert.deepEqual(events,['pending','failure']);
+});
+test('startup mode and model are read back before PR content reaches Tess',()=>{
+  const calls=[];
+  const client=tess({reviewProject:'/safe'},(_,args,input)=>{
+    calls.push(input);
+    return JSON.stringify(args[1]==='start'?{status:'completed',reply:gateReply,threadId:'x',runId:'r'}:{thread:{runtimeMode:'full-access',latestRunId:'r'}});
+  });
+  assert.throws(()=>client.review(pr,pick,null,'private diff'));
+  assert.doesNotMatch(JSON.stringify(calls),/private diff/);
+});
+test('an owner exception is bound to this PR, head and base only',async()=>{
+  const {io,state,events}=fixture();state.bypass=[1,base,head].join(':');
+  assert.equal(await cycle(pr,state,policy,io),'owner bypass');
+  await cycle({...pr,head:base},state,policy,io);
+  assert.ok(events.includes('review'));
+  assert.deepEqual(ruleset().bypass_actors,[]);
+});
+test('the GitHub adapter refuses a non-owner before making any exception',()=>{
+  const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,default_branch:'main'}:
+    path.includes('/contents/')?null:{state:'open',base:{ref:'main',repo:{full_name:pr.repo},sha:base},head:{sha:head}};
+  const calls=[];
+  const io=github(policy,'/tmp',api,(_,args)=>{calls.push(args);return '{"login":"other"}';});
+  assert.throws(()=>io.bypass(pr,'Owner accepts'),/Owner login/);
+  assert.deepEqual(calls,[['api','user']]);
+});
+test('a failed CI rerun suspends approval and a successful rerun restores it without another review',async()=>{
+  const {io,state,events}=fixture();
+  await cycle(pr,state,policy,io);
+  io.ci=()=>false;
+  await cycle(pr,state,policy,io);
+  io.ci=()=>true;
+  await cycle(pr,state,policy,io);
+  assert.deepEqual(events.slice(-2),['pending','success']);
+  assert.equal(events.filter(e=>e==='review').length,1);
+});
+test('a busy author can pick up a fix later without duplicates on retag',async()=>{
+  const {io,state,events}=fixture();
+  io.review=()=>({...answer,verdict:'changes needed'});
+  io.canFix=()=>false;
+  await cycle(pr,state,policy,io);
+  assert.ok(!events.includes('fix'));
+  io.canFix=()=>true;
+  await cycle(pr,state,policy,io);
+  io.request=()=>({id:7,pick});
+  await cycle(pr,state,policy,io);
+  assert.equal(events.filter(e=>e==='fix').length,1);
+});
+test('no repeat delivery after a timeout, even if the owner re-tags',async()=>{
+  const {io,state,events}=fixture();
+  io.review=()=>({...answer,verdict:'changes needed'});
+  io.fix=()=>{events.push('attempt');throw Error('timeout');};
+  await assert.rejects(cycle(pr,state,policy,io));
+  io.request=()=>({id:9,pick});
+  await cycle(pr,state,policy,io);
+  assert.equal(events.filter(e=>e==='attempt').length,1);
+});
+test('new synced providers carry boolean options and opaque model aliases cannot bypass independence',()=>{
+  const item=snapshot({...raw,models:[{slug:'auto'},{slug:'default'},{slug:'claude-3',capabilities:{optionDescriptors:[{type:'boolean',id:'fastMode'}]}}]});
+  const options=choices([item],author,{allowed:['*']},{});
+  assert.equal(options.length,1);
+  assert.equal(validatePick(options,{...pick,options:{fastMode:'false'}}).options.fastMode,'false');
+  assert.deepEqual(choices([item],{...author,model:'auto'},policy,{}),[]);
+});
+test('full gated Tess exchange forwards the chosen settings and receives the matching verdict',()=>{
+  let runId='start';
+  const client=tess({reviewProject:'/safe'},(_,args,input)=>{
+    if (args[1]==='start') {
+      assert.ok(args.includes('effort=high'));
+      return JSON.stringify({status:'completed',reply:gateReply,threadId:'x',runId});
+    }
+    if (args[1]==='show') return JSON.stringify({thread:{runtimeMode:'approval-required',latestRunId:runId,providerInstanceId:pick.instance,model:pick.model}});
+    assert.equal(args[1],'send');
+    assert.match(input,/sample diff/);
+    runId='second';
+    return JSON.stringify({runId,status:'completed',threadId:'x',reply:JSON.stringify(answer)});
+  });
+  assert.deepEqual(client.review(pr,{...pick,options:{effort:'high'}},null,'sample diff'),answer);
+});
+function mockGithub(t) {
+  const dir=mkdtempSync(join(tmpdir(),'tess-end-to-end-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  writeFileSync(join(dir,'b.json'),JSON.stringify(raw));
+  const posts=[], messages=[];
+  const settings={...policy,cacheDir:dir,authors:{1:{...author,head}}};
+  const api=path=>{
+    if (path==='repos/owner/app') return {full_name:pr.repo,private:false,default_branch:'main'};
+    if (path.includes('/contents/')) return null;
+    if (path.endsWith('/pulls/1')) return {state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},
+      head:{ref:'feature',sha:head,repo:{full_name:pr.repo}}};
+    if (path.includes('/files?')) return [[{filename:'src/logic.ts'}]];
+    if (path.includes('/runs?')) return [{workflow_runs:[{head_sha:head,event:'pull_request',workflow_id:1,conclusion:'success'}]}];
+    if (path.includes('/comments?')) return [[{id:1,user:{login:'owner',type:'User'},created_at:'now',updated_at:'now',
+      body:'@tess-review run '+head+' provider=b model=claude-3 effort=high'}]];
+    if (path.includes('/statuses?')) return posts.filter(x=>x.context).reverse();
+    throw Error(path);
+  };
+  let runId='startup';
+  const run=(file,args,input)=>{
+    if (file==='gh') {
+      if (args[1]==='user') return '{"login":"owner"}';
+      if (args[1].includes('/compare/')) return 'diff --git a/src/logic.ts b/src/logic.ts\n+return true';
+      assert.equal(args[2],'POST');
+      posts.push(JSON.parse(input));
+      return '';
+    }
+    assert.equal(file,'t3');
+    if (args[1]==='start') {
+      assert.ok(args.includes('effort=high'));
+      return JSON.stringify({threadId:'review',runId,status:'completed',reply:gateReply});
+    }
+    if (args[1]==='show') return JSON.stringify({thread:{latestRunId:runId,runtimeMode:'approval-required',providerInstanceId:'b',model:'claude-3'}});
+    assert.equal(args[1],'send');
+    messages.push(input);
+    runId='verdict';
+    return JSON.stringify({threadId:'review',runId,status:'completed',reply:JSON.stringify(answer)});
+  };
+  const io={...github(settings,dir,api,run),save:()=>{}};
+  return {io,posts,messages,settings};
+}
+test('GitHub tag through Tess and back publishes one report and the exact status',async t=>{
+  const {io,posts,messages,settings}=mockGithub(t);
+  const state={};
+  await cycle(io.load(1),state,settings,io);
+  await cycle(io.load(1),state,settings,io);
+  assert.equal(messages.length,1);
+  assert.match(messages[0],/return true/);
+  assert.deepEqual(posts.map(p=>p.state??'comment'),['pending','comment','success']);
+  assert.ok(posts[1].body.includes('Reviewed: '+head));
+  assert.equal(posts[2].target_url,pr.url);
+});
+test('owner bypass preserves CI and writes a public reason before success',t=>{
+  const {io,posts}=mockGithub(t);
+  const live=io.load(1);
+  const ci=io.ci;
+  io.ci=()=>false;
+  assert.throws(()=>io.bypass(live,'Checked locally'),/CI must pass/);
+  assert.equal(posts.length,0);
+  io.ci=ci;
+  io.bypass(live,'Checked locally');
+  assert.ok(posts[0].body.includes(head));
+  assert.match(posts[0].body,/Checked locally/);
+  assert.equal(posts[1].state,'success');
+});

@@ -1,4 +1,8 @@
-# Set up Agent Review
+# Set up Tess Review
+
+[The local watcher](docs/tess-review.md) supports automatic review and corrections, manual `@tess-review run` tags, live Tess provider choices, screenshot comparisons and a per-commit owner exception. Start with `./tess-review providers`.
+
+## Existing GitHub connector
 
 Run these commands with GitHub CLI signed in as an administrator of `Flame119052/agent-review`. Commands headed by `gh secret set` ask you for the value. Paste the value into the prompt or send a credential file on standard input.
 

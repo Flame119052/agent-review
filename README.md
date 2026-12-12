@@ -1,4 +1,8 @@
-# Agent Review
+# Tess Review
+
+[The local watcher](docs/tess-review.md) supports automatic review and corrections, manual `@tess-review run` tags, live Tess provider choices, screenshot comparisons and a per-commit owner exception. Start with `./tess-review providers`.
+
+## Existing GitHub connector
 
 Tag a pull request or an issue to get a read-only AI review. The hub reads the request from GitHub, checks who asked and what commit passed CI, then posts the result back to the same conversation.
 

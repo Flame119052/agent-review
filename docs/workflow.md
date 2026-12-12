@@ -1,5 +1,9 @@
 # Review rules
 
+[The local watcher](tess-review.md) supports automatic review and corrections, manual `@tess-review run` tags, live Tess provider choices, screenshot comparisons and a per-commit owner exception. Start with `./tess-review providers`.
+
+## Existing GitHub connector
+
 ## Choosing a reviewer
 
 Plans only. The agent decides; the job only checks and runs the provider and model in the tag. Nothing is substituted when the chosen model is disallowed, too weak for a sensitive change, out of quota, or from the author’s provider. Antigravity runs on the GitHub-hosted path.
