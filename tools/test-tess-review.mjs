@@ -444,3 +444,14 @@ test('a changing PR diff cannot be forwarded to the reviewer',t=>{
   assert.throws(()=>io.review(fork,{...pick,options:{effort:'high'}},null),/PR changed during diff/);
   assert.deepEqual(messages,[]);
 });
+test('NVIDIA routes and Nemotron aliases stay out of synced and manually pinned reviews',()=>{
+  const disabled=['nvidia/z-ai/glm-5.3-flash','opencode/nemotron-3.5-super-vl-free','NVIDIA/minimaxai/model'];
+  const entry=snapshot({...raw,models:[...raw.models,...disabled.map(slug=>({slug}))]});
+  assert.deepEqual(entry.models.map(m=>m.id),[pick.model]);
+  assert.equal(snapshot({...raw,instanceId:'opencode:nvidia'}),null);
+  assert.equal(snapshot({...raw,driver:'nvidia'}),null);
+  const entries=[entry,{...entry,instance:'Nvidia'}, {...entry,models:disabled.map(id=>({id,options:[]}))}];
+  const options=choices(entries,author,{allowed:['*']},{});
+  assert.deepEqual(options.map(o=>o.model),[pick.model]);
+  for(const model of disabled) assert.throws(()=>validatePick(options,{instance:'b',model}),/ineligible/);
+});

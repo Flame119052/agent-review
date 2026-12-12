@@ -4,12 +4,14 @@ import { join } from 'node:path';
 import { looksSecret } from '../agent-review.mjs';
 
 const ident = s => typeof s === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:/+-]{0,159}$/.test(s) && !looksSecret(s);
+const excluded = value => /nvidia|nemotron/i.test(value);
 const known = (s, values) => values.includes(s) ? s : 'unknown';
 const iso = s => typeof s === 'string' && Number.isFinite(Date.parse(s)) ? new Date(s).toISOString() : null;
 
 // Consume the status that Tess actually observed on this host. A sync grant alone says nothing about login.
 export function snapshot(p, now = Date.now()) {
   if (!ident(p?.instanceId) || !ident(p.driver) || !Array.isArray(p.models)) return null;
+  if (excluded(p.instanceId) || excluded(p.driver)) return null;
   const checkedAt = iso(p.checkedAt);
   const age = checkedAt ? now - Date.parse(checkedAt) : Infinity;
   const auth = known(p.auth?.status, ['authenticated', 'unauthenticated']);
@@ -23,7 +25,7 @@ export function snapshot(p, now = Date.now()) {
     : age < -60000 || age > 1800000 ? 'stale'
     : status !== 'ready' ? status : auth === 'unauthenticated' ? 'signed out'
     : windows.some(w => w.left === 0) ? 'quota exhausted' : null;
-  const models = p.models.filter(m => ident(m.slug)).map(m => ({
+  const models = p.models.filter(m => ident(m.slug) && !excluded(m.slug)).map(m => ({
     id: m.slug, legacy: !!m.isLegacy,
     options: (m.capabilities?.optionDescriptors ?? []).filter(d => ident(d.id)).map(d => ({
       id: d.id, values: d.type === 'boolean' ? ['true','false'] : (d.options ?? []).map(x => x.id).filter(ident),
@@ -52,7 +54,8 @@ const opaque = id => /^(?:auto|default|router|best|recommended)(?:[-.:].*)?$/i.t
 export function family(model, policy = {}) {
   const slug = model.toLowerCase().split('/').at(-1);
   if (/^(?:o[134]|codex)(?:[-.:]|$)/.test(slug)) return 'gpt';
-  const known = /^(claude|gpt|gemini|grok|deepseek|swe|glm|muse|mistral|qwen|kimi|llama|minimax|mimo|nemotron)(?=[-.:0-9]|$)/.exec(slug);
+  const excluded = value => /nvidia|nemotron/i.test(value);
+const known = /^(claude|gpt|gemini|grok|deepseek|swe|glm|muse|mistral|qwen|kimi|llama|minimax|mimo|nemotron)(?=[-.:0-9]|$)/.exec(slug);
   if (known) return known[1];
   const alias = Object.hasOwn(policy.families ?? {},model) && policy.families[model];
   return typeof alias === 'string' && ident(alias) ? alias.toLowerCase() : null;
@@ -64,11 +67,11 @@ export function choices(entries, author, policy, { sensitive, visual }) {
   const authorFamily = author.model && family(author.model,policy);
   if (sensitive && author.instance !== 'none' && !authorFamily) return [];
   return entries.flatMap(p => {
-    if (p.blocked || p.driver === driver || p.instance === author.instance) return [];
+    if (excluded(p.instance) || excluded(p.driver) || p.blocked || p.driver === driver || p.instance === author.instance) return [];
     return p.models.flatMap(m => {
       const key = p.instance + '/' + m.id;
       const reviewerFamily = family(m.id,policy);
-      if (m.legacy || opaque(m.id) || (sensitive && !reviewerFamily)) return [];
+      if (excluded(m.id) || m.legacy || opaque(m.id) || (sensitive && !reviewerFamily)) return [];
       if (author.model && (m.id === author.model || (authorFamily && reviewerFamily === authorFamily))) return [];
       if (!policy.allowed?.includes('*') && !policy.allowed?.includes(key) && !policy.allowed?.includes(p.instance + '/*')) return [];
       if (sensitive && !policy.strong?.includes(key)) return [];
