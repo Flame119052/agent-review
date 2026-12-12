@@ -1,0 +1,62 @@
+name: OpenCode sandbox probe
+on:
+  push:
+    branches: [probe/opencode-sandbox]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 8d08913ac96ab11440b3d9fa5a660011205b562a
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prepare identical sandbox
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          npm install -g --no-audit --no-fund @opencode/cli@2.3.0
+          mkdir -p "$HOME/.config/opencode/agents"
+          cp tools/opencode-reviewer.md "$HOME/.config/opencode/agents/tess-reviewer.md"
+          cp tools/opencode-config.json "$HOME/.config/opencode/opencode.json"
+      - name: Fixed prompt using isolated provider credentials
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import {invokeReviewerCli, failureSummary} from './tools/agent-review.mjs';
+          import {mkdtempSync} from 'node:fs';
+          const input=Array.from({length:1250},(_,i)=>'export const check'+i+' = (count) => count >= '+i+';').join('\n');
+          const prompt='No tools. Verify the function index in the final line. Reply only with that index.\n'+input;
+          console.log('probe length',prompt.length);
+          for (const [model,key] of [['opencode/deepseek-v4.1-flash-free',null],['nvidia/z-ai/glm-5.3-flash','NVIDIA_API_KEY'],['opencode/mimo-v2.6-flash-free',null]]) {
+            const work=mkdtempSync('/tmp/probe-');
+            const env={PATH:process.env.PATH,HOME:process.env.HOME};
+            if(key) env[key]=process.env[key];
+            try {
+              const r=await invokeReviewerCli('opencode',model,prompt,null,work,{env,proxy:null});
+              const msg=r.stderr;
+              console.log('probe metrics',model,'exit',r.status,'answer',r.text?.includes('1249'),'stderr quota',/quota|rate.?limit|usage.?limit|too many requests|429/i.test(msg),'stdout quota',/quota|rate.?limit|usage.?limit|too many requests|429/i.test(r.stdout));
+              const reasons=[
+                [/invalid or missing authentication|unauthorized|invalid api key|authentication fail/i,'auth'],
+                [/insufficient|balance|payment|subscription|billing|plan expired/i,'billing or plan'],
+                [/rate limit|quota|too many requests|usage limit/i,'quota'],
+                [/region|country|location/i,'region'],
+                [/not found|does not exist|not available/i,'not available'],
+                [/overload|capacity|busy/i,'capacity'],
+                [/timeout|timed out|connect|network/i,'connection'],
+                [/invalid|unsupported|bad request/i,'invalid request'],
+                [/denied|forbidden|not allowed/i,'permission'],
+                [/context length|too long/i,'length'],
+                [/server error/i,'server error']
+              ];
+              console.log('result',model,r.status,r.status===0&&r.text?'answered':reasons.find(([pattern])=>pattern.test(msg))?.[1]??'unknown');
+            } catch {console.log('result',model,'could not start')}
+          }
+          JS
