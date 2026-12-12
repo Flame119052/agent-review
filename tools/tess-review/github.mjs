@@ -52,7 +52,8 @@ export function github(policy, dir, api = targetApi, run = command) {
       if (author.instance === 'none') return true;
       const driver=author.driver ?? this.catalog().find(p=>p.instance===author.instance)?.driver;
       return !!driver && !!author.model && (t3Providers[match[1]] ?? match[1]) !== driver &&
-        family(match[2]) !== family(author.model);
+        !!family(match[2],policy) && !!family(author.model,policy) &&
+        family(match[2],policy) !== family(author.model,policy);
     },
     evidence: pr => evidence(join(dir,'evidence',String(pr.number),pr.head)),
     status(pr,state,description) {
@@ -62,9 +63,10 @@ export function github(policy, dir, api = targetApi, run = command) {
       post('statuses/'+pr.head,{context,state,description,target_url:pr.url});
     },
     review(pr,reviewer,proof) {
-      const diff = run('gh',['api','repos/'+repo+'/compare/'+pr.base+'...'+pr.head,'-H','Accept: application/vnd.github.diff']);
+      const diff = run('gh',['api','repos/'+repo+'/pulls/'+pr.number,'-H','Accept: application/vnd.github.diff']);
       if (!diff || diff.length>220000 || /^(?:Binary files |GIT binary patch)/m.test(diff) || looksSecret(diff) || containsHeldSecret(diff))
         throw Error('Incomplete or sensitive diff. Manual review required');
+      if (!this.current(pr)) throw Error('PR changed during diff download');
       return local.review(pr,reviewer,proof,diff);
     },
     comment(pr,reviewer,result,report) {

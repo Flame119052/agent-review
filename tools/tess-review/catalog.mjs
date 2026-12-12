@@ -49,20 +49,27 @@ export function catalog(dir = join(process.env.T3CODE_HOME || join(homedir(), '.
 
 const opaque = id => /^(?:auto|default|router|best|recommended)(?:[-.:].*)?$/i.test(id.split('/').at(-1));
 
-export function family(model) {
-  const name = model.toLowerCase();
-  return ['claude','gpt','gemini','grok','deepseek','swe','glm','muse','mistral','qwen','kimi','llama','minimax']
-    .find(f => name.includes(f)) || name.split('/').at(-1).replace(/[-.\d]+$/, '');
+export function family(model, policy = {}) {
+  const slug = model.toLowerCase().split('/').at(-1);
+  if (/^(?:o[134]|codex)(?:[-.:]|$)/.test(slug)) return 'gpt';
+  const known = /^(claude|gpt|gemini|grok|deepseek|swe|glm|muse|mistral|qwen|kimi|llama|minimax|mimo|nemotron)(?=[-.:0-9]|$)/.exec(slug);
+  if (known) return known[1];
+  const alias = Object.hasOwn(policy.families ?? {},model) && policy.families[model];
+  return typeof alias === 'string' && ident(alias) ? alias.toLowerCase() : null;
 }
 
 export function choices(entries, author, policy, { sensitive, visual }) {
   const driver = entries.find(p => p.instance === author.instance)?.driver ?? author.driver;
   if (author.instance !== 'none' && (!driver || !author.model || opaque(author.model))) return [];
+  const authorFamily = author.model && family(author.model,policy);
+  if (sensitive && author.instance !== 'none' && !authorFamily) return [];
   return entries.flatMap(p => {
     if (p.blocked || p.driver === driver || p.instance === author.instance) return [];
     return p.models.flatMap(m => {
       const key = p.instance + '/' + m.id;
-      if (m.legacy || opaque(m.id) || (author.model && family(m.id) === family(author.model))) return [];
+      const reviewerFamily = family(m.id,policy);
+      if (m.legacy || opaque(m.id) || (sensitive && !reviewerFamily)) return [];
+      if (author.model && (m.id === author.model || (authorFamily && reviewerFamily === authorFamily))) return [];
       if (!policy.allowed?.includes('*') && !policy.allowed?.includes(key) && !policy.allowed?.includes(p.instance + '/*')) return [];
       if (sensitive && !policy.strong?.includes(key)) return [];
       if (visual && !policy.vision?.includes(key)) return [];

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { realpathSync, existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
 import { command, validateProjects } from './tess.mjs';
@@ -16,16 +16,9 @@ function save(path,value) {
   renameSync(path+'.new',path);
 }
 
-export function launchAgent(root) {
-  const path = [dirname(process.execPath),'/opt/homebrew/bin','/usr/local/bin','/usr/bin','/bin'].join(':');
-  const string = value => '<string>'+value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')+'</string>';
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<plist version="1.0"><dict>
-<key>Label</key><string>music.tess.review</string>
-<key>ProgramArguments</key><array>${[process.execPath,fileURLToPath(import.meta.url),'tick'].map(string).join('')}</array>
-<key>EnvironmentVariables</key><dict><key>PATH</key>${string(path)}<key>TESS_REVIEW_HOME</key>${string(root)}</dict>
-<key>RunAtLoad</key><true/><key>StartInterval</key><integer>120</integer>
-</dict></plist>`;
+export function requireHostedRunner(env) {
+  if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted')
+    throw Error('Tess Review jobs require a GitHub-hosted runner');
 }
 
 export function ruleset() {
@@ -43,18 +36,21 @@ export async function confirm(pr,sha,reason,pick) {
   if (pr.head !== sha || !/^[\w .,()-]{6,90}$/.test(reason)) throw Error('Check the current SHA and public reason');
   if (process.platform === 'darwin' && pick) {
     const result = command('osascript',['-',pr.url,sha,reason],`on run args
-      display dialog ("Bypass Tess Review for this commit only?" & return & item 1 of args & return & item 2 of args & return & "Public reason: " & item 3 of args) buttons {"Cancel", "Bypass once"} default button "Cancel" cancel button "Cancel" with title "Tess Review" with icon caution
-      return button returned of result
+      try
+        display dialog ("Bypass Tess Review for this commit only?" & return & item 1 of args & return & item 2 of args & return & "Public reason: " & item 3 of args) buttons {"Cancel", "Bypass once"} default button "Cancel" cancel button "Cancel" with title "Tess Review" with icon caution
+        return button returned of result
+      on error number -128
+        return "Cancel"
+      end try
     end run`,300000);
-    if (result !== 'Bypass once') throw Error('Cancelled');
-    return;
+    return result === 'Bypass once';
   }
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw Error('Use a terminal, the current full SHA and a public reason');
   const rl=createInterface({input:process.stdin,output:process.stdout});
   try {
     const target=pr.repo+'#'+pr.number+' '+sha;
     const response=await rl.question('Bypass Tess Review only for '+target+'? Type the full SHA to confirm: ');
-    if (response!==sha) throw Error('Cancelled');
+    return response===sha;
   } finally { rl.close(); }
 }
 
@@ -69,17 +65,10 @@ export function lockReview(dir,lock) {
 
 export async function main([cmd,repo,num,sha,...reason]) {
   const root=resolve(process.env.TESS_REVIEW_HOME || join(homedir(),'.config','tess-review'));
-  if (cmd==='launchd') return console.log(launchAgent(root));
   if (cmd==='providers') return console.log(JSON.stringify(catalog(),null,2));
   if (cmd==='ruleset') return console.log(JSON.stringify(ruleset(),null,2));
-  if (cmd==='watch') {
-    for (;;) {
-      try { await main(['tick',repo,num]); }
-      catch (e) { console.error(e.message); }
-      await new Promise(resolve=>setTimeout(resolve,120000));
-    }
-  }
-  if (!['inspect','tick','bypass'].includes(cmd)) throw Error('Use providers, launchd, ruleset, inspect, watch, tick or bypass');
+  if (!['inspect','tick','bypass'].includes(cmd)) throw Error('Use providers, ruleset, inspect, tick or bypass');
+  if (cmd==='tick') requireHostedRunner(process.env);
   const config=read(join(root,'config.json'));
   const targets=config.repositories.filter(p=>!repo || p.repo===repo);
   if (!targets.length || (cmd==='bypass' && (!repo || !num))) throw Error('Choose a configured repository and pull request');
@@ -118,7 +107,7 @@ export async function main([cmd,repo,num,sha,...reason]) {
         if (cmd==='bypass') {
           const pick = reason[0]==='--pick';
           if (pick) reason.shift();
-          await confirm(pr,sha,reason.join(' '),pick);
+          if (!await confirm(pr,sha,reason.join(' '),pick)) { console.log('Cancelled'); continue; }
           io.bypass(pr,reason.join(' '));
           save(file,{...state,bypass:[n,pr.base,pr.head].join(':')});
           console.log('Owner exception recorded for '+pr.head);

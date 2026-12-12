@@ -1,6 +1,6 @@
 # Tess Review
 
-[The local watcher](docs/tess-review.md) supports automatic review and corrections, manual `@tess-review run` tags, live Tess provider choices, screenshot comparisons and a per-commit owner exception. Start with `./tess-review providers`.
+[Tess Review](docs/tess-review.md) adds a GitHub-hosted review cycle. Use the existing `@tess-review pr` connector with `machine=github` while the automatic workflow is being integrated. The `providers` command only reads provider metadata.
 
 ## Existing GitHub connector
 

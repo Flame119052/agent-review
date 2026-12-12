@@ -81,7 +81,11 @@ export async function cycle(pr, state, policy, io) {
   const author = io.author(pr);
   if (!author) return publish('pending','Identify the author in Tess Review');
   if (pr.tier === 'sensitive' && !io.approach(pr,author)) return publish('pending','Independent approach approval required');
-  const proof = pr.visual ? io.evidence(pr) : null;
+  const readProof = () => {
+    try { return io.evidence(pr); }
+    catch { return null; }
+  };
+  const proof = pr.visual ? readProof() : null;
   if (pr.visual && !proof) return publish('pending','Before and after screenshots required');
   if (state.run === run && state.started) return 'Interrupted review — inspect and tag again';
   if (!io.current(pr)) return 'superseded';
@@ -97,7 +101,7 @@ export async function cycle(pr, state, policy, io) {
     const reply = await io.review(pr, reviewer, proof);
     const {result,report} = verdict(reply,pr,proof);
     if (!io.current(pr)) return 'superseded';
-    if (!io.ci(pr) || (pr.visual && proof.digest !== io.evidence(pr)?.digest)) {
+    if (!io.ci(pr) || (pr.visual && proof.digest !== readProof()?.digest)) {
       save({started:false});
       publish('pending','Review inputs changed — waiting for fresh checks');
       return 'superseded';

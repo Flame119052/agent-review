@@ -8,7 +8,7 @@ import { cycle, inspect, manualRequest, verdict } from './tess-review/cycle.mjs'
 import { validateProjects, authorOf, evidence, tess } from './tess-review/tess.mjs';
 import { gateReply } from './review-watch/watch.mjs';
 import { github } from './tess-review/github.mjs';
-import { ruleset, confirm, launchAgent, lockReview, targetsFor } from './tess-review/cli.mjs';
+import { ruleset, confirm, requireHostedRunner, lockReview, targetsFor } from './tess-review/cli.mjs';
 
 const head='a'.repeat(40),base='b'.repeat(40);
 const pr=inspect({repo:'owner/app',url:'https://github.com/owner/app/pull/1',head,base,number:1,sameRepo:true},['src/lib.ts'],{});
@@ -204,7 +204,7 @@ test('full gated Tess exchange forwards the chosen settings and receives the mat
   });
   assert.deepEqual(client.review(pr,{...pick,options:{effort:'high'}},null,'sample diff'),answer);
 });
-function mockGithub(t) {
+function mockGithub(t,fork=false) {
   const dir=mkdtempSync(join(tmpdir(),'tess-end-to-end-'));
   t.after(()=>rmSync(dir,{recursive:true,force:true}));
   writeFileSync(join(dir,'b.json'),JSON.stringify(raw));
@@ -214,7 +214,7 @@ function mockGithub(t) {
     if (path==='repos/owner/app') return {full_name:pr.repo,private:false,default_branch:'main'};
     if (path.includes('/contents/')) return null;
     if (path.endsWith('/pulls/1')) return {state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},
-      head:{ref:'feature',sha:head,repo:{full_name:pr.repo}}};
+      head:{ref:'feature',sha:head,repo:{full_name:fork?'other/app':pr.repo}}};
     if (path.includes('/files?')) return [[{filename:'src/logic.ts'}]];
     if (path.includes('/runs?')) return [{workflow_runs:[{head_sha:head,event:'pull_request',workflow_id:1,conclusion:'success'}]}];
     if (path.includes('/comments?')) return [[{id:1,user:{login:'owner',type:'User'},created_at:'now',updated_at:'now',
@@ -226,7 +226,7 @@ function mockGithub(t) {
   const run=(file,args,input)=>{
     if (file==='gh') {
       if (args[1]==='user') return '{"login":"owner"}';
-      if (args[1].includes('/compare/')) return 'diff --git a/src/logic.ts b/src/logic.ts\n+return true';
+      if (args[1]==='repos/owner/app/pulls/1' && args.includes('Accept: application/vnd.github.diff')) return 'diff --git a/src/logic.ts b/src/logic.ts\n+return true';
       assert.equal(args[2],'POST');
       posts.push(JSON.parse(input));
       return '';
@@ -361,7 +361,7 @@ test('GitHub sanitizes reports, refuses unsafe comparisons and finds prior statu
     path.includes('/contents/')?null:[[],[{context:'Tess Review',target_url:pr.url,state:'success',description:'Passed'}]];
   let diff;
   const io=github(policy,'/tmp',api,(_,args,input)=>{
-    if(args[1]?.includes('/compare/')) return diff;
+    if(args[1]==='repos/owner/app/pulls/1') return diff;
     posts.push(JSON.parse(input));
   });
   io.status(pr,'success','Passed');
@@ -375,14 +375,14 @@ test('GitHub sanitizes reports, refuses unsafe comparisons and finds prior statu
   assert.doesNotMatch(posts[0].body,/@person|<a>/);
 });
 test('only a matching idle thread can receive a fix and delivery needs a run id',()=>{
-  const thread={threadId:author.thread,model:author.model,providerInstanceId:author.instance,status:'completed',
+  const thread={runtimeMode:'approval-required',threadId:author.thread,model:author.model,providerInstanceId:author.instance,status:'completed',
     branch:'feature',pullRequests:[{url:pr.url,source:'created',state:'open'}]};
   let sent={};
   const client=tess({project:'/project'},(_,args)=>JSON.stringify(args[1]==='list'?[thread]:args[1]==='show'?{thread}:sent));
   const target={...pr,branch:'feature'};
   assert.deepEqual(client.threads(),[thread]);
   assert.ok(client.canFix(target,author));
-  for(const [key,value] of Object.entries({activeRunId:'other',settled:true,snoozed:true,branch:'main',archived:true,
+  for(const [key,value] of Object.entries({runtimeMode:'full-access',activeRunId:'other',settled:true,snoozed:true,branch:'main',archived:true,
     pendingRequestCount:1,pendingBackgroundTasks:[{}],model:'different',threadId:'other',pullRequests:[]})){
     const old=thread[key];thread[key]=value;
     assert.ok(!client.canFix(target,author));
@@ -391,9 +391,13 @@ test('only a matching idle thread can receive a fix and delivery needs a run id'
   assert.throws(()=>client.fix(target,author,'fix'),/unconfirmed/);
   sent={runId:'run'};
   client.fix(target,author,'fix');
+  thread.runtimeMode='full-access';
+  assert.throws(()=>client.fix(target,author,'fix'),/author thread/);
 });
-test('launch job escaping, opt-in PRs, local lock exclusion and exception input validation',async t=>{
-  assert.match(launchAgent('/a&<b>'),/a&amp;&lt;b&gt;/);
+test('hosted execution, opt-in PRs, local lock exclusion and exception input validation',async t=>{
+  assert.throws(()=>requireHostedRunner({}));
+  assert.throws(()=>requireHostedRunner({GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'self-hosted'}));
+  requireHostedRunner({GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted'});
   const io={open:()=>[3,4]};
   assert.deepEqual(targetsFor(io,{}),[3,4]);
   assert.deepEqual(targetsFor(io,{only:[]}),[]);
@@ -406,4 +410,37 @@ test('launch job escaping, opt-in PRs, local lock exclusion and exception input 
   assert.throws(()=>lockReview(root,lock),{code:'EEXIST'});
   await assert.rejects(confirm(pr,base,'Owner has approved',false),/current SHA/);
   await assert.rejects(confirm(pr,head,'',false),/current SHA/);
+});
+test('fork reviews use the PR diff and never send a fix to the fork',async t=>{
+  const {io,settings,messages}=mockGithub(t,true);
+  const fork=io.load(1);
+  assert.equal(fork.sameRepo,false);
+  assert.equal(await cycle(fork,{},settings,io),'Approved by independent reviewer');
+  assert.match(messages[0],/return true/);
+});
+test('unreadable visual proof keeps the status pending before and during review',async()=>{
+  for (const failAt of [1,2]) {
+    const {io,state,events}=fixture();
+    let reads=0;
+    io.evidence=()=>{if (++reads===failAt) throw Error('EACCES');return {digest:'proof'}};
+    io.review=()=>({...answer,evidence:'proof',visual:'Title no longer clips.'});
+    await cycle({...pr,visual:true},state,policy,io);
+    assert.equal(events.at(-1),'pending');
+    assert.ok(!events.includes('posted') && !state.started);
+  }
+});
+test('sensitive reviews reject model aliases from the same family and unknown families',()=>{
+  const options=(slug,extra={})=>choices([snapshot({...raw,models:[{slug}]})],author,
+    {...policy,strong:['b/'+slug],...extra},{sensitive:true});
+  assert.equal(options('openai/o3-mini').length,0);
+  assert.equal(options('vendor/unknown').length,0);
+  assert.equal(options('vendor/alias',{families:{'vendor/alias':'gpt'}}).length,0);
+  assert.equal(options('vendor/alias',{families:{'vendor/alias':'claude'}}).length,1);
+});
+test('a changing PR diff cannot be forwarded to the reviewer',t=>{
+  const {io,messages}=mockGithub(t,true);
+  const fork=io.load(1);
+  io.current=()=>false;
+  assert.throws(()=>io.review(fork,{...pick,options:{effort:'high'}},null),/PR changed during diff/);
+  assert.deepEqual(messages,[]);
 });
