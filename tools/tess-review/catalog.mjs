@@ -16,7 +16,7 @@ export function snapshot(p, now = Date.now()) {
   const status = known(p.status, ['ready', 'warning', 'error', 'disabled']);
   const windows = (p.usageLimits?.windows ?? []).map(w => ({
     kind: known(w.kind, ['session','weekly','monthly','daily','other']),
-    left: Number.isFinite(w.usedPercent) && w.usedPercent >= 0 && w.usedPercent <= 100 ? 100 - w.usedPercent : null,
+    left: Number.isFinite(w.usedPercent) && w.usedPercent >= 0 ? Math.max(0,100 - w.usedPercent) : null,
     reset: iso(w.resetsAt),
   }));
   const blocked = !p.enabled || !p.installed ? 'disabled or missing'

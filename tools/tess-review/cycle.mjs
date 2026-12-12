@@ -9,7 +9,7 @@ export const visualPath = path => /(?:^|\/)(?:theme|ui|frontend|components|views
 
 export function manualRequest(comments, owner, sha) {
   for (const c of [...comments].reverse()) {
-    if (c.user?.login !== owner || c.user.type !== 'User' || c.updated_at !== c.created_at) continue;
+    if (typeof c?.body !== 'string' || c.user?.login !== owner || c.user.type !== 'User' || c.updated_at !== c.created_at) continue;
     const m = /^@(?:tess-review|review) run ([a-f0-9]{40})(?: provider=([\w.:-]+) model=([\w.:/+\-]+)((?: [\w.-]+=[\w.:/+\-]+)*))?$/.exec(c.body.trim());
     if (m && m[1] === sha) return { id: c.id, pick: m[2] ? {instance:m[2],model:m[3],...(m[4]?{options:Object.fromEntries(m[4].trim().split(' ').map(pair=>pair.split('=')))}:{})} : null };
   }
@@ -59,10 +59,12 @@ export async function cycle(pr, state, policy, io) {
     return publish('pending','Waiting for CI');
   }
   if (state.waiting) {
-    save({waiting:false});
-    if (state.bypass === key) return publish('success','Owner exception for '+pr.head.slice(0,12));
-    if (state.run === run && state.done) return state.done === 'changes needed'
+    let restored;
+    if (state.bypass === key) restored = publish('success','Owner exception for '+pr.head.slice(0,12));
+    else if (state.run === run && state.done) restored = state.done === 'changes needed'
       ? publish('failure','Changes requested') : publish('success',state.done);
+    if (restored !== 'superseded') save({waiting:false});
+    if (restored) return restored;
   }
   if (state.bypass === key) return 'owner bypass';
   if (state.run === run && state.done) {
@@ -78,7 +80,7 @@ export async function cycle(pr, state, policy, io) {
   if (!request && policy.autoReview === false) return publish('pending','Waiting for manual tag');
   const author = io.author(pr);
   if (!author) return publish('pending','Identify the author in Tess Review');
-  if (pr.tier === 'sensitive' && !io.approach(pr)) return publish('pending','Independent approach approval required');
+  if (pr.tier === 'sensitive' && !io.approach(pr,author)) return publish('pending','Independent approach approval required');
   const proof = pr.visual ? io.evidence(pr) : null;
   if (pr.visual && !proof) return publish('pending','Before and after screenshots required');
   if (state.run === run && state.started) return 'Interrupted review — inspect and tag again';
@@ -94,7 +96,12 @@ export async function cycle(pr, state, policy, io) {
     if (!io.current(pr)) return 'superseded';
     const reply = await io.review(pr, reviewer, proof);
     const {result,report} = verdict(reply,pr,proof);
-    if (!io.current(pr) || !io.ci(pr) || (pr.visual && proof.digest !== io.evidence(pr)?.digest)) return 'superseded';
+    if (!io.current(pr)) return 'superseded';
+    if (!io.ci(pr) || (pr.visual && proof.digest !== io.evidence(pr)?.digest)) {
+      save({started:false});
+      publish('pending','Review inputs changed — waiting for fresh checks');
+      return 'superseded';
+    }
     io.comment(pr,reviewer,result,report);
     if (result === 'approve') {
       const outcome = publish('success','Approved by independent reviewer');
@@ -102,12 +109,12 @@ export async function cycle(pr, state, policy, io) {
       return outcome;
     }
     if (publish('failure','Changes requested') === 'superseded') return 'superseded';
-    save({done:'changes needed',started:false,pendingFix:policy.autoFix && author.thread &&
+    save({done:'changes needed',started:false,pendingFix:policy.autoFix === true && author.thread &&
       pr.sameRepo && pr.tier === 'normal' && !state.sent?.includes(pr.head) ? {thread:author.thread,report} : null});
-    await tryFix(author);
-    return state.done;
   } catch (err) {
     publish('failure','Review incomplete — inspect and tag again');
     throw err;
   }
+  await tryFix(author);
+  return state.done;
 }

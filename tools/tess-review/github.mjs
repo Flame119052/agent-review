@@ -1,7 +1,8 @@
 import { join } from 'node:path';
 import { changedPaths, ciPassed, readReviewConfig, repositoryTarget, targetApi, validRepo, validSha } from '../review-target.mjs';
 import { marker, looksSecret, containsHeldSecret } from '../agent-review.mjs';
-import { catalog } from './catalog.mjs';
+import { t3Providers } from '../review-watch/watch.mjs';
+import { catalog, family } from './catalog.mjs';
 import { context, inspect, manualRequest } from './cycle.mjs';
 import { authorOf, command, evidence, tess } from './tess.mjs';
 
@@ -36,18 +37,27 @@ export function github(policy, dir, api = targetApi, run = command) {
       if (record?.head === pr.head) return record;
       return authorOf(local.threads(),pr);
     },
-    approach(pr) {
+    approach(pr,author) {
       const record = policy.approaches?.[pr.number];
-      if (record?.head !== pr.head || !Number.isSafeInteger(record.comment) || !policy.reviewBot) return false;
+      if (record?.head !== pr.head || !policy.reviewBot ||
+          ![record.issue,record.comment].every(n=>Number.isSafeInteger(n) && n>0)) return false;
       const c=get('issues/comments/'+record.comment);
-      return c.issue_url === 'https://api.github.com/repos/'+repo+'/issues/'+record.issue &&
-        c.user.login===policy.reviewBot && c.user.type==='Bot' && c.body.startsWith(marker) &&
-        !/^Reviewed:/m.test(c.body) && c.body.trim().endsWith('Verdict: approve');
+      if (c?.issue_url !== 'https://api.github.com/repos/'+repo+'/issues/'+record.issue ||
+          c.user?.login !== policy.reviewBot || c.user.type !== 'Bot' || typeof c.body !== 'string' ||
+          !c.body.startsWith(marker+'\n') || /^Reviewed:/m.test(c.body) || !c.body.trim().endsWith('Verdict: approve')) return false;
+      const match=/^Reviewer: ([\w.-]+) \/ ([\w.:/+\-]+)/.exec(c.body.split('\n')[1]);
+      if (!match) return false;
+      const issue=get('issues/'+record.issue);
+      if (issue?.number !== record.issue || issue.pull_request) return false;
+      if (author.instance === 'none') return true;
+      const driver=author.driver ?? this.catalog().find(p=>p.instance===author.instance)?.driver;
+      return !!driver && !!author.model && (t3Providers[match[1]] ?? match[1]) !== driver &&
+        family(match[2]) !== family(author.model);
     },
     evidence: pr => evidence(join(dir,'evidence',String(pr.number),pr.head)),
     status(pr,state,description) {
       if (!validSha(pr.head)) throw Error('Missing review head');
-      const last = get('commits/'+pr.head+'/statuses?per_page=100').find(s=>s.context===context);
+      const last = pages('commits/'+pr.head+'/statuses?per_page=100').find(s=>s.context===context);
       if (last?.state===state && last.description===description && last.target_url===pr.url) return;
       post('statuses/'+pr.head,{context,state,description,target_url:pr.url});
     },

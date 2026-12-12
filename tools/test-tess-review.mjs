@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
+import { truncateSync, mkdtempSync, writeFileSync, symlinkSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { snapshot, catalog, choices, validatePick } from './tess-review/catalog.mjs';
 import { cycle, inspect, manualRequest, verdict } from './tess-review/cycle.mjs';
-import { authorOf, evidence, tess } from './tess-review/tess.mjs';
+import { validateProjects, authorOf, evidence, tess } from './tess-review/tess.mjs';
 import { gateReply } from './review-watch/watch.mjs';
 import { github } from './tess-review/github.mjs';
-import { ruleset } from './tess-review/cli.mjs';
+import { ruleset, confirm, launchAgent, lockReview, targetsFor } from './tess-review/cli.mjs';
 
 const head='a'.repeat(40),base='b'.repeat(40);
 const pr=inspect({repo:'owner/app',url:'https://github.com/owner/app/pull/1',head,base,number:1,sameRepo:true},['src/lib.ts'],{});
@@ -86,7 +86,7 @@ test('changed head or CI during review prevents posting and fixing',async()=>{
   for(const key of ['current','ci']){
     const {io,state,events}=fixture();io.review=()=>{io[key]=()=>false;return answer;};
     assert.equal(await cycle(pr,state,policy,io),'superseded');
-    assert.deepEqual(events,['pending','choose']);
+    assert.deepEqual(events,key==='ci'?['pending','choose','pending']:['pending','choose']);
   }
 });
 test('stale or unobserved screenshots and unsafe replies cannot pass',()=>{
@@ -268,4 +268,142 @@ test('owner bypass preserves CI and writes a public reason before success',t=>{
   assert.ok(posts[0].body.includes(head));
   assert.match(posts[0].body,/Checked locally/);
   assert.equal(posts[1].state,'success');
+});
+test('status restore retries after a transient GitHub outage',async()=>{
+  const {io,state}=fixture();
+  await cycle(pr,state,policy,io);
+  state.waiting=true;
+  io.status=()=>{throw Error('unavailable')};
+  await assert.rejects(cycle(pr,state,policy,io));
+  assert.equal(state.waiting,true);
+  let status;
+  io.status=(_,s)=>{status=s};
+  await cycle(pr,state,policy,io);
+  assert.equal(status,'success');
+  assert.equal(state.waiting,false);
+});
+test('fix transport errors preserve the completed verdict',async()=>{
+  const {io,state}=fixture();
+  let last;
+  io.status=(_,s,description)=>{last=description};
+  io.review=()=>({...answer,verdict:'changes needed'});
+  io.fix=()=>{throw Error('timeout')};
+  await assert.rejects(cycle(pr,state,policy,io));
+  assert.equal(last,'Changes requested');
+});
+test('same revision recovers after CI or screenshots change during review',async()=>{
+  for (const visual of [false,true]) {
+    const {io,state}=fixture();
+    let count=0;
+    io.review=(_,__,proof)=>{
+      if (++count===1) {
+        if(visual) io.evidence=()=>({digest:'new'});
+        else io.ci=()=>false;
+      }
+      return {...answer,evidence:proof?.digest,visual:'Text is no longer truncated.'};
+    };
+    const target={...pr,visual};
+    await cycle(target,state,policy,io);
+    io.ci=()=>true;
+    await cycle(target,state,policy,io);
+    assert.equal(state.done,'Approved by independent reviewer');
+  }
+});
+test('over-quota providers and malformed commands cannot be selected',()=>{
+  assert.equal(snapshot({...raw,usageLimits:{windows:[{usedPercent:104}]}}).blocked,'quota exhausted');
+  assert.equal(manualRequest([{user:{login:'owner',type:'User'},body:null}],'owner',head),null);
+});
+test('screenshots under an aliased folder must be distinct regular PNGs with complete headers and trailers',t=>{
+  const root=mkdtempSync(join(tmpdir(),'review-images-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const alias=join(root,'alias');
+  symlinkSync(root,alias);
+  const before=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
+  const after=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=','base64');
+  const file=join(alias,'after.png');
+  writeFileSync(join(root,'before.png'),before);
+  writeFileSync(file,before);
+  assert.equal(evidence(alias),null);
+  writeFileSync(file,after);
+  assert.equal(evidence(alias).digest,evidence(root).digest);
+  for(const bad of [after.subarray(1),after.subarray(0,-1)]) {
+    writeFileSync(file,bad);
+    assert.throws(()=>evidence(alias),/Invalid PNG/);
+  }
+  truncateSync(file,12000001);
+  assert.throws(()=>evidence(alias),/Unsafe/);
+  assert.throws(()=>validateProjects({project:root,reviewProject:alias}));
+  assert.throws(()=>validateProjects({project:root,reviewProject:'relative'}));
+  assert.throws(()=>validateProjects({}));
+  validateProjects({project:root,reviewProject:tmpdir()});
+});
+test('approaches require a real issue, trusted bot, valid identifiers and independent model and driver',()=>{
+  const record={issue:2,comment:3,head};
+  const issue={number:2};
+  const comment={issue_url:'https://api.github.com/repos/owner/app/issues/2',user:{login:'bot',type:'Bot'},
+    body:'<!-- tess-review-bot -->\nReviewer: claude / claude-3 (high)\n\nVerdict: approve'};
+  const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,default_branch:'main'}:
+    path.includes('/contents/')?null:path.includes('/comments/')?comment:issue;
+  const io=github({...policy,approaches:{1:record},reviewBot:'bot'},'/tmp',api);
+  assert.ok(io.approach(pr,author));
+  assert.ok(!io.approach(pr,{...author,driver:'claudeAgent'}));
+  assert.ok(!io.approach(pr,{...author,model:'claude-4'}));
+  for (const [object,key,value] of [[record,'issue',-1],[record,'comment',0],[record,'head',base],
+    [issue,'pull_request',{}],[comment,'user',null],[comment,'body',null],[comment,'user',{login:'bot',type:'User'}]]) {
+    const original=object[key]; object[key]=value;
+    assert.equal(io.approach(pr,author),false);
+    object[key]=original;
+  }
+});
+test('GitHub sanitizes reports, refuses unsafe comparisons and finds prior statuses across pages',()=>{
+  const posts=[];
+  const api=path=>path==='repos/owner/app'?{full_name:pr.repo,private:false,default_branch:'main'}:
+    path.includes('/contents/')?null:[[],[{context:'Tess Review',target_url:pr.url,state:'success',description:'Passed'}]];
+  let diff;
+  const io=github(policy,'/tmp',api,(_,args,input)=>{
+    if(args[1]?.includes('/compare/')) return diff;
+    posts.push(JSON.parse(input));
+  });
+  io.status(pr,'success','Passed');
+  assert.equal(posts.length,0);
+  for (diff of ['','a '.repeat(110001),'Binary files a and b differ','GIT binary patch','ghp_'+'z'.repeat(24)])
+    assert.throws(()=>io.review(pr,pick,null),/Manual review/);
+  for (const report of ['/Users/example/test','user@example.com','ghp_'+'x'.repeat(24)])
+    assert.throws(()=>io.comment(pr,pick,'approve',report),/private inspection/);
+  io.comment(pr,pick,'approve','@person <a>');
+  assert.equal(posts.length,1);
+  assert.doesNotMatch(posts[0].body,/@person|<a>/);
+});
+test('only a matching idle thread can receive a fix and delivery needs a run id',()=>{
+  const thread={threadId:author.thread,model:author.model,providerInstanceId:author.instance,status:'completed',
+    branch:'feature',pullRequests:[{url:pr.url,source:'created',state:'open'}]};
+  let sent={};
+  const client=tess({project:'/project'},(_,args)=>JSON.stringify(args[1]==='list'?[thread]:args[1]==='show'?{thread}:sent));
+  const target={...pr,branch:'feature'};
+  assert.deepEqual(client.threads(),[thread]);
+  assert.ok(client.canFix(target,author));
+  for(const [key,value] of Object.entries({activeRunId:'other',settled:true,snoozed:true,branch:'main',archived:true,
+    pendingRequestCount:1,pendingBackgroundTasks:[{}],model:'different',threadId:'other',pullRequests:[]})){
+    const old=thread[key];thread[key]=value;
+    assert.ok(!client.canFix(target,author));
+    thread[key]=old;
+  }
+  assert.throws(()=>client.fix(target,author,'fix'),/unconfirmed/);
+  sent={runId:'run'};
+  client.fix(target,author,'fix');
+});
+test('launch job escaping, opt-in PRs, local lock exclusion and exception input validation',async t=>{
+  assert.match(launchAgent('/a&<b>'),/a&amp;&lt;b&gt;/);
+  const io={open:()=>[3,4]};
+  assert.deepEqual(targetsFor(io,{}),[3,4]);
+  assert.deepEqual(targetsFor(io,{only:[]}),[]);
+  assert.deepEqual(targetsFor(io,{only:[3]}),[3]);
+  assert.deepEqual(targetsFor(io,{only:[]},'4'),[4]);
+  const root=mkdtempSync(join(tmpdir(),'tess-lock-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const lock=join(root,'1.lock');
+  lockReview(root,lock);
+  assert.throws(()=>lockReview(root,lock),{code:'EEXIST'});
+  await assert.rejects(confirm(pr,base,'Owner has approved',false),/current SHA/);
+  await assert.rejects(confirm(pr,head,'',false),/current SHA/);
 });

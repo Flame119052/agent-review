@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline/promises';
-import { command } from './tess.mjs';
+import { command, validateProjects } from './tess.mjs';
 import { catalog, choices } from './catalog.mjs';
 import { github } from './github.mjs';
 import { cycle, context } from './cycle.mjs';
@@ -39,13 +39,13 @@ export function ruleset() {
   };
 }
 
-async function confirm(pr,sha,reason,pick) {
+export async function confirm(pr,sha,reason,pick) {
   if (pr.head !== sha || !/^[\w .,()-]{6,90}$/.test(reason)) throw Error('Check the current SHA and public reason');
   if (process.platform === 'darwin' && pick) {
     const result = command('osascript',['-',pr.url,sha,reason],`on run args
       display dialog ("Bypass Tess Review for this commit only?" & return & item 1 of args & return & item 2 of args & return & "Public reason: " & item 3 of args) buttons {"Cancel", "Bypass once"} default button "Cancel" cancel button "Cancel" with title "Tess Review" with icon caution
       return button returned of result
-    end run`);
+    end run`,300000);
     if (result !== 'Bypass once') throw Error('Cancelled');
     return;
   }
@@ -56,6 +56,15 @@ async function confirm(pr,sha,reason,pick) {
     const response=await rl.question('Bypass Tess Review only for '+target+'? Type the full SHA to confirm: ');
     if (response!==sha) throw Error('Cancelled');
   } finally { rl.close(); }
+}
+
+export function targetsFor(io,policy,num) {
+  return num ? [Number(num)] : io.open().filter(n=>!policy.only || policy.only.includes(n));
+}
+
+export function lockReview(dir,lock) {
+  mkdirSync(dir,{recursive:true,mode:0o700});
+  mkdirSync(lock,{mode:0o700});
 }
 
 export async function main([cmd,repo,num,sha,...reason]) {
@@ -79,8 +88,9 @@ export async function main([cmd,repo,num,sha,...reason]) {
     const dir=join(root,policy.repo);
     let io, numbers;
     try {
+      validateProjects(policy);
       io=github(policy,dir);
-      numbers=num ? [Number(num)] : io.open().filter(n=>!policy.only || policy.only.includes(n));
+      numbers=targetsFor(io,policy,num);
     } catch (e) {
       console.error(policy.repo,e.message);
       process.exitCode=1;
@@ -93,8 +103,7 @@ export async function main([cmd,repo,num,sha,...reason]) {
       let locked=false;
       try {
         if (cmd!=='inspect') {
-          mkdirSync(dir,{recursive:true,mode:0o700});
-          mkdirSync(lock,{mode:0o700});
+          lockReview(dir,lock);
           locked=true;
         }
         const pr=io.load(n);
