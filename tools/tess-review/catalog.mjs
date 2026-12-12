@@ -24,6 +24,7 @@ export function snapshot(p, now = Date.now()) {
   const blocked = !p.enabled || !p.installed ? 'disabled or missing'
     : age < -60000 || age > 1800000 ? 'stale'
     : status !== 'ready' ? status : auth === 'unauthenticated' ? 'signed out'
+    : auth !== 'authenticated' ? 'unverified login'
     : windows.some(w => w.left === 0) ? 'quota exhausted' : null;
   const models = p.models.filter(m => ident(m.slug) && !excluded(m.slug)).map(m => ({
     id: m.slug, legacy: !!m.isLegacy,

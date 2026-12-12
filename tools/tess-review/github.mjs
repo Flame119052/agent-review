@@ -7,9 +7,10 @@ import { context, inspect, manualRequest } from './cycle.mjs';
 import { authorOf, command, evidence, tess } from './tess.mjs';
 
 export function github(policy, dir, api = targetApi, run = command) {
-  const {repo,owner} = policy;
-  if (!validRepo(repo) || !owner || repo.split('/')[0] !== owner) throw Error('An owner-controlled repository is required');
-  const target = repositoryTarget(repo,api);
+  const {owner} = policy;
+  if (!validRepo(policy.repo) || !owner || policy.repo.split('/')[0].toLowerCase() !== owner.toLowerCase()) throw Error('An owner-controlled repository is required');
+  const target = repositoryTarget(policy.repo,api);
+  const {repo} = target;
   if (target.private) throw Error('A private repository cannot use the hosted review cycle');
   const rules = readReviewConfig(target,api);
   const local = tess(policy,run);
@@ -72,15 +73,18 @@ export function github(policy, dir, api = targetApi, run = command) {
     },
     comment(pr,reviewer,result,report) {
       // Keep local instance names and evidence paths off GitHub.
+      // A longer fence keeps links, images and embedded fences inert in GitHub Markdown.
+      const width = (report.match(/~+/g) ?? []).reduce((n,s)=>Math.max(n,s.length+1),3);
+      const fence = '~'.repeat(width);
       const body = [marker,'Tess Review','Reviewed: '+pr.head,'Tier: '+pr.tier,'Reviewer: '+reviewer.model,'',
-        report.replaceAll('@','@\u200b').replaceAll('<','&lt;'),'','Verdict: '+result].join('\n');
+        fence,report.replaceAll('@','@\u200b').replaceAll('<','&lt;'),fence,'','Verdict: '+result].join('\n');
       if (/(?:[a-z]:[\\/]|\\\\|\/(?:Users|home|private|Volumes|tmp|var|root|etc|opt|mnt|usr|run|srv|workspace)\/)|[\w.+-]+@[\u200b]?[\w.-]+\.[a-z]{2,}/i.test(body) || looksSecret(body) || containsHeldSecret(body))
         throw Error('Report needs private inspection');
       post('issues/'+pr.number+'/comments',{body});
     },
     bypass(pr,reason,save) {
       if (get('pulls/'+pr.number).head.sha !== pr.head || !this.current(pr)) throw Error('PR changed');
-      if (JSON.parse(run('gh',['api','user'])).login!==owner) throw Error('Owner login required');
+      if (JSON.parse(run('gh',['api','user'])).login?.toLowerCase()!==owner.toLowerCase()) throw Error('Owner login required');
       if (!this.ci(pr)) throw Error('CI must pass before an exception');
       if (!/^[\w .,()-]{6,90}$/.test(reason) || looksSecret(reason) || containsHeldSecret(reason)) throw Error('A short public reason is required');
       const key=[pr.number,pr.base,pr.head].join(':');

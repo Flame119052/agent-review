@@ -40,7 +40,7 @@ test('Tess refreshes instances on each read without auth or command fields',t=>{
   assert.ok(catalog(d)[0].blocked);
 });
 test('missing, stale, signed out and exhausted providers cannot be assigned',()=>{
-  for(const change of [{installed:false},{checkedAt:null},{auth:{status:'unauthenticated'}},{usageLimits:{windows:[{usedPercent:100}]}}])
+  for(const change of [{installed:false},{checkedAt:null},{auth:{status:'unauthenticated'}},{auth:null},{auth:{status:'expired'}},{auth:{status:'error'}},{usageLimits:{windows:[{usedPercent:100}]}}])
     assert.equal(choices([snapshot({...raw,...change})],author,policy,{}).length,0);
 });
 test('the model sees quota and option ids, with no replacement on a bad choice',()=>{
@@ -58,7 +58,7 @@ test('exclude same driver and same model family across instances and require vis
 });
 test('an explicit owner tag pins one head and never means bypass',()=>{
   const c={user:{login:'owner',type:'User'},created_at:'x',updated_at:'x',id:3,body:'@tess-review run '+head+' provider=b model=claude-3'};
-  assert.deepEqual(manualRequest([c],'owner',head).pick,pick);
+  assert.deepEqual(manualRequest([c],'OWNER',head).pick,pick);
   for(const change of [{updated_at:'later'},{body:'@review bypass '+head},{body:'> '+c.body},{user:{login:'stranger'}}])
     assert.equal(manualRequest([{...c,...change}],'owner',head),null);
   assert.equal(manualRequest([c],'owner',base),null);
@@ -374,6 +374,9 @@ test('GitHub sanitizes reports, refuses unsafe comparisons and finds prior statu
   io.comment(pr,pick,'approve','@person <a>');
   assert.equal(posts.length,1);
   assert.doesNotMatch(posts[0].body,/@person|<a>/);
+  const report='~~~~\n![image](//example.org)\n[text][ref]\n[ref]: //example.org';
+  io.comment(pr,pick,'approve',report);
+  assert.ok(posts[1].body.includes('\n~~~~~\n'+report+'\n~~~~~\n'));
 });
 test('only a matching idle thread can receive a fix and delivery needs a run id',()=>{
   const thread={runtimeMode:'approval-required',threadId:author.thread,model:author.model,providerInstanceId:author.instance,status:'completed',
@@ -400,6 +403,7 @@ test('hosted execution, opt-in PRs, local lock exclusion and exception input val
   assert.throws(()=>requireHostedRunner({GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'self-hosted'}));
   requireHostedRunner({GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted'});
   const io={open:()=>[3,4]};
+  for(const n of ['-1','invalid','0','1.2']) assert.throws(()=>targetsFor(io,{},n),/Invalid PR number/);
   assert.deepEqual(targetsFor(io,{}),[3,4]);
   assert.deepEqual(targetsFor(io,{only:[]}),[]);
   assert.deepEqual(targetsFor(io,{only:[3]}),[3]);
@@ -524,4 +528,21 @@ test('owner exception cannot post after CI changes or approve without a recorded
   await cycle(live,{bypassPending:[1,base,head].join(':')},settings,io);
   assert.equal(posts[0].state,'pending');
   assert.equal(messages.length,0);
+});
+
+test('GitHub uses canonical repository names and compares owner logins without case',()=>{
+  const api=path=>{
+    if(path==='repos/OWNER/APP') return {full_name:pr.repo,private:false,default_branch:'main'};
+    assert.ok(path.startsWith('repos/owner/app/'));
+    if(path.includes('/contents/')) return null;
+    if(path.includes('/files?')) return [[{filename:'src/app.ts'}]];
+    return {state:'open',changed_files:1,base:{ref:'main',repo:{full_name:pr.repo},sha:base},
+      head:{sha:head,ref:'feat',repo:{full_name:pr.repo}}};
+  };
+  const io=github({...policy,repo:'OWNER/APP'},'/tmp',api,()=>JSON.stringify({login:'Owner'}));
+  const live=io.load(1);
+  assert.equal(live.repo,pr.repo);
+  assert.ok(live.sameRepo);
+  io.ci=()=>false;
+  assert.throws(()=>io.bypass(live,'checked',()=>{}),/CI must pass/);
 });

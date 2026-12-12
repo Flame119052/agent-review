@@ -9,7 +9,7 @@ export const visualPath = path => /(?:^|\/)(?:theme|ui|frontend|components|views
 
 export function manualRequest(comments, owner, sha) {
   for (const c of [...comments].reverse()) {
-    if (typeof c?.body !== 'string' || c.user?.login !== owner || c.user.type !== 'User' || c.updated_at !== c.created_at) continue;
+    if (typeof c?.body !== 'string' || c.user?.login?.toLowerCase() !== owner.toLowerCase() || c.user.type !== 'User' || c.updated_at !== c.created_at) continue;
     const m = /^@(?:tess-review|review) run ([a-f0-9]{40})(?: provider=([\w.:-]+) model=([\w.:/+\-]+)((?: [\w.-]+=[\w.:/+\-]+)*))?$/.exec(c.body.trim());
     if (m && m[1] === sha) return { id: c.id, pick: m[2] ? {instance:m[2],model:m[3],...(m[4]?{options:Object.fromEntries(m[4].trim().split(' ').map(pair=>pair.split('=')))}:{})} : null };
   }

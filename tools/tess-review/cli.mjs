@@ -55,7 +55,12 @@ export async function confirm(pr,sha,reason,pick) {
 }
 
 export function targetsFor(io,policy,num) {
-  return num ? [Number(num)] : io.open().filter(n=>!policy.only || policy.only.includes(n));
+  if (num !== undefined) {
+    const n=Number(num);
+    if (!Number.isSafeInteger(n) || n<1) throw Error('Invalid PR number');
+    return [n];
+  }
+  return io.open().filter(n=>!policy.only || policy.only.includes(n));
 }
 
 export function lockReview(dir,lock) {
@@ -70,7 +75,7 @@ export async function main([cmd,repo,num,sha,...reason]) {
   if (!['inspect','tick','bypass'].includes(cmd)) throw Error('Use providers, ruleset, inspect, tick or bypass');
   if (cmd==='tick') requireHostedRunner(process.env);
   const config=read(join(root,'config.json'));
-  const targets=config.repositories.filter(p=>!repo || p.repo===repo);
+  const targets=config.repositories.filter(p=>!repo || p.repo.toLowerCase()===repo.toLowerCase());
   if (!targets.length || (cmd==='bypass' && (!repo || !num))) throw Error('Choose a configured repository and pull request');
   for (const policy of targets) {
     if (!validRepo(policy.repo) || !policy.owner) throw Error('Invalid target');
@@ -86,11 +91,11 @@ export async function main([cmd,repo,num,sha,...reason]) {
       continue;
     }
     for (const n of numbers) {
-      if (!Number.isSafeInteger(n) || n<1) throw Error('Invalid PR number');
       const file=join(dir,n+'.json');
       const lock=file+'.lock';
       let locked=false;
       try {
+        if (!Number.isSafeInteger(n) || n<1) throw Error('Invalid PR number');
         if (cmd!=='inspect') {
           lockReview(dir,lock);
           locked=true;
