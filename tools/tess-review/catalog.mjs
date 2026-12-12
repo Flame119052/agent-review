@@ -36,7 +36,10 @@ export function snapshot(p, now = Date.now()) {
 
 export function catalog(dir = join(process.env.T3CODE_HOME || join(homedir(), '.tess'), 'caches'), now = Date.now()) {
   const entries = [];
-  for (const file of readdirSync(dir).sort()) {
+  let files;
+  try { files = readdirSync(dir); }
+  catch (error) { if (error.code==='ENOENT') return []; throw error; }
+  for (const file of files.sort()) {
     if (!/^[\w.-]+\.json$/.test(file) || /^(?:acp-auth-|continuity-)|(?:token|secret|credentials)/i.test(file)) continue;
     try {
       const path = join(dir, file);
@@ -52,18 +55,18 @@ export function catalog(dir = join(process.env.T3CODE_HOME || join(homedir(), '.
 const opaque = id => /^(?:auto|default|router|best|recommended)(?:[-.:].*)?$/i.test(id.split('/').at(-1));
 
 export function family(model, policy = {}) {
+  if (!ident(model)) return null;
   const slug = model.toLowerCase().split('/').at(-1);
   if (/^(?:o[134]|codex)(?:[-.:]|$)/.test(slug)) return 'gpt';
-  const excluded = value => /nvidia|nemotron|(?:^|[/:])opencode-go(?:[/:]|$)/i.test(value);
-const known = /^(claude|gpt|gemini|grok|deepseek|swe|glm|muse|mistral|qwen|kimi|llama|minimax|mimo|nemotron)(?=[-.:0-9]|$)/.exec(slug);
-  if (known) return known[1];
+  const match = /^(claude|gpt|gemini|grok|deepseek|swe|glm|muse|mistral|qwen|kimi|llama|minimax|mimo|nemotron)(?=[-.:0-9]|$)/.exec(slug);
+  if (match) return match[1];
   const alias = Object.hasOwn(policy.families ?? {},model) && policy.families[model];
   return typeof alias === 'string' && ident(alias) ? alias.toLowerCase() : null;
 }
 
 export function choices(entries, author, policy, { sensitive, visual }) {
   const driver = entries.find(p => p.instance === author.instance)?.driver ?? author.driver;
-  if (author.instance !== 'none' && (!driver || !author.model || opaque(author.model))) return [];
+  if (author.instance !== 'none' && (!driver || !ident(author.model) || opaque(author.model))) return [];
   const authorFamily = author.model && family(author.model,policy);
   if (sensitive && author.instance !== 'none' && !authorFamily) return [];
   return entries.flatMap(p => {

@@ -77,7 +77,7 @@ export async function main([cmd,repo,num,sha,...reason]) {
     const dir=join(root,policy.repo);
     let io, numbers;
     try {
-      validateProjects(policy);
+      if (cmd==='tick') validateProjects(policy);
       io=github(policy,dir);
       numbers=targetsFor(io,policy,num);
     } catch (e) {
@@ -108,8 +108,7 @@ export async function main([cmd,repo,num,sha,...reason]) {
           const pick = reason[0]==='--pick';
           if (pick) reason.shift();
           if (!await confirm(pr,sha,reason.join(' '),pick)) { console.log('Cancelled'); continue; }
-          io.bypass(pr,reason.join(' '));
-          save(file,{...state,bypass:[n,pr.base,pr.head].join(':')});
+          io.bypass(pr,reason.join(' '),patch=>save(file,Object.assign(state,patch)));
           console.log('Owner exception recorded for '+pr.head);
         } else {
           const result=await cycle(pr,state,policy,{...io,save:s=>save(file,s)});

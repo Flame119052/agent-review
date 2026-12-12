@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { snapshot, catalog, choices, validatePick } from './tess-review/catalog.mjs';
 import { cycle, inspect, manualRequest, verdict } from './tess-review/cycle.mjs';
-import { validateProjects, authorOf, evidence, tess } from './tess-review/tess.mjs';
+import { tessEnvironment, validateProjects, authorOf, evidence, tess } from './tess-review/tess.mjs';
 import { gateReply } from './review-watch/watch.mjs';
 import { github } from './tess-review/github.mjs';
 import { ruleset, confirm, requireHostedRunner, lockReview, targetsFor } from './tess-review/cli.mjs';
@@ -264,7 +264,7 @@ test('owner bypass preserves CI and writes a public reason before success',t=>{
   assert.throws(()=>io.bypass(live,'Checked locally'),/CI must pass/);
   assert.equal(posts.length,0);
   io.ci=ci;
-  io.bypass(live,'Checked locally');
+  io.bypass(live,'Checked locally',()=>{});
   assert.ok(posts[0].body.includes(head));
   assert.match(posts[0].body,/Checked locally/);
   assert.equal(posts[1].state,'success');
@@ -335,7 +335,7 @@ test('screenshots under an aliased folder must be distinct regular PNGs with com
   assert.throws(()=>validateProjects({project:root,reviewProject:alias}));
   assert.throws(()=>validateProjects({project:root,reviewProject:'relative'}));
   assert.throws(()=>validateProjects({}));
-  validateProjects({project:root,reviewProject:tmpdir()});
+  assert.throws(()=>validateProjects({project:tmpdir(),reviewProject:root}),/empty/);
 });
 test('approaches require a real issue, trusted bot, valid identifiers and independent model and driver',()=>{
   const record={issue:2,comment:3,head};
@@ -346,6 +346,7 @@ test('approaches require a real issue, trusted bot, valid identifiers and indepe
     path.includes('/contents/')?null:path.includes('/comments/')?comment:issue;
   const io=github({...policy,approaches:{1:record},reviewBot:'bot'},'/tmp',api);
   assert.ok(io.approach(pr,author));
+  assert.equal(io.approach(pr,{...author,model:123}),false);
   assert.ok(!io.approach(pr,{...author,driver:'claudeAgent'}));
   assert.ok(!io.approach(pr,{...author,model:'claude-4'}));
   for (const [object,key,value] of [[record,'issue',-1],[record,'comment',0],[record,'head',base],
@@ -368,7 +369,7 @@ test('GitHub sanitizes reports, refuses unsafe comparisons and finds prior statu
   assert.equal(posts.length,0);
   for (diff of ['','a '.repeat(110001),'Binary files a and b differ','GIT binary patch','ghp_'+'z'.repeat(24)])
     assert.throws(()=>io.review(pr,pick,null),/Manual review/);
-  for (const report of ['/Users/example/test','user@example.com','ghp_'+'x'.repeat(24)])
+  for (const report of ['/Users/example/test','/tmp/output','/var/run/report','C:\\workspace\\file','C:/repo/file','user@example.com','ghp_'+'x'.repeat(24)])
     assert.throws(()=>io.comment(pr,pick,'approve',report),/private inspection/);
   io.comment(pr,pick,'approve','@person <a>');
   assert.equal(posts.length,1);
@@ -464,4 +465,63 @@ test('paid OpenCode Go is excluded even through another driver while free Zen st
   const options=choices([entry,{...entry,models:[{id:paid,options:[]}]}],author,{allowed:['*']},{});
   assert.deepEqual(options.map(o=>o.model),[free]);
   assert.throws(()=>validatePick(options,{instance:entry.instance,model:paid}),/ineligible/);
+});
+test('private repositories stop before the hosted adapter reads config or code',()=>{
+  const reads=[];
+  assert.throws(()=>github(policy,'/tmp',path=>{
+    reads.push(path);
+    return path==='repos/owner/app'?{full_name:pr.repo,private:true,default_branch:'main'}:null;
+  }),/private repository/i);
+  assert.deepEqual(reads,['repos/owner/app']);
+});
+test('absent cache, invalid authors and a nonempty review workspace fail closed',t=>{
+  const root=mkdtempSync(join(tmpdir(),'review-directory-'));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  assert.deepEqual(catalog(join(root,'missing')),[]);
+  assert.deepEqual(choices([snapshot(raw)],{...author,model:{}},policy,{}),[]);
+  const room=mkdtempSync(join(root,'room-'));
+  validateProjects({project:root,reviewProject:room});
+  writeFileSync(join(room,'.env'),'fixture');
+  assert.throws(()=>validateProjects({project:root,reviewProject:room}),/empty/);
+});
+test('a push during verdict publication cannot strand the previous run',async()=>{
+  for(const result of ['approve','changes needed']){
+    const {io,state,events}=fixture();
+    io.review=()=>({...answer,verdict:result});
+    io.comment=()=>{io.current=()=>false};
+    assert.equal(await cycle(pr,state,policy,io),'superseded');
+    assert.equal(state.started,false);
+    assert.ok(!events.includes('success') && !events.includes('fix'));
+  }
+});
+test('an audited exception survives a failed status write and is retried without a review',async t=>{
+  const {io,settings,posts,messages}=mockGithub(t);
+  const live=io.load(1),state={};
+  const status=io.status;
+  io.status=()=>{throw Error('offline')};
+  assert.throws(()=>io.bypass(live,'Owner checked locally',patch=>Object.assign(state,patch)),/offline/);
+  assert.equal(state.bypass,[1,base,head].join(':'));
+  assert.equal(state.waiting,true);
+  io.status=status;
+  await cycle(live,state,settings,io);
+  assert.equal(posts.length,2);
+  assert.equal(posts[1].state,'success');
+  assert.equal(messages.length,0);
+});
+test('Tess CLI receives only runtime paths and locale without job secrets',()=>{
+  const safe={HOME:'/home/test',PATH:'/usr/bin',LANG:'C',T3CODE_HOME:'/data'};
+  assert.deepEqual(tessEnvironment({...safe,GH_TOKEN:'fixture',GITHUB_TOKEN:'fixture',NODE_OPTIONS:'fixture',
+    SARVAM_API_KEY:'fixture',CLAUDE_CODE_OAUTH_TOKEN:'fixture',NEW_PROVIDER_TOKEN:'fixture'}),safe);
+});
+test('owner exception cannot post after CI changes or approve without a recorded audit',async t=>{
+  const {io,settings,posts,messages}=mockGithub(t);
+  const live=io.load(1);
+  let checks=0;
+  io.ci=()=>++checks===1;
+  assert.throws(()=>io.bypass(live,'Owner checked locally',()=>{}),/CI changed/);
+  assert.equal(posts.length,0);
+  io.ci=()=>true;
+  await cycle(live,{bypassPending:[1,base,head].join(':')},settings,io);
+  assert.equal(posts[0].state,'pending');
+  assert.equal(messages.length,0);
 });

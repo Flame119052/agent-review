@@ -58,6 +58,7 @@ export async function cycle(pr, state, policy, io) {
     if (!state.waiting) save({waiting:true});
     return publish('pending','Waiting for CI');
   }
+  if (state.bypassPending === key) return publish('pending','Interrupted owner exception — confirm again');
   if (state.waiting) {
     let restored;
     if (state.bypass === key) restored = publish('success','Owner exception for '+pr.head.slice(0,12));
@@ -94,25 +95,31 @@ export async function cycle(pr, state, policy, io) {
   if (!options.length) return publish('pending','No eligible reviewer available');
   if (publish('pending','Review in progress') === 'superseded') return 'superseded';
   save({run,started:true,done:null,pendingFix:null});
+  const superseded = () => {
+    save({started:false});
+    return 'superseded';
+  };
   try {
     const selected = request?.pick ?? await io.choose(pr, options);
     const reviewer = validatePick(available(), selected);
-    if (!io.current(pr)) return 'superseded';
+    if (!io.current(pr)) return superseded();
     const reply = await io.review(pr, reviewer, proof);
     const {result,report} = verdict(reply,pr,proof);
-    if (!io.current(pr)) return 'superseded';
+    if (!io.current(pr)) return superseded();
     if (!io.ci(pr) || (pr.visual && proof.digest !== readProof()?.digest)) {
       save({started:false});
       publish('pending','Review inputs changed — waiting for fresh checks');
       return 'superseded';
     }
+    if (!io.current(pr)) return superseded();
     io.comment(pr,reviewer,result,report);
     if (result === 'approve') {
       const outcome = publish('success','Approved by independent reviewer');
-      if (outcome !== 'superseded') save({done:outcome,started:false});
+      if (outcome === 'superseded') return superseded();
+      save({done:outcome,started:false});
       return outcome;
     }
-    if (publish('failure','Changes requested') === 'superseded') return 'superseded';
+    if (publish('failure','Changes requested') === 'superseded') return superseded();
     save({done:'changes needed',started:false,pendingFix:policy.autoFix === true && author.thread &&
       pr.sameRepo && pr.tier === 'normal' && !state.sent?.includes(pr.head) ? {thread:author.thread,report} : null});
   } catch (err) {

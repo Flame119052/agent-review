@@ -1,12 +1,17 @@
 import { execFileSync } from 'node:child_process';
-import { lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { readdirSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { resolve, isAbsolute } from 'node:path';
 import { gateMessage, gateReply, threadModeProblem } from '../review-watch/watch.mjs';
 import { hash } from './cycle.mjs';
 
+export function tessEnvironment(env) {
+  return Object.fromEntries(['HOME','PATH','TMPDIR','USER','LOGNAME','LANG','LC_ALL','T3CODE_HOME']
+    .filter(key=>env[key]).map(key=>[key,env[key]]));
+}
+
 export function command(file, args, input, timeout = 30000) {
   try {
-    return execFileSync(file,args,{ input, encoding:'utf8', timeout, maxBuffer:16e6, stdio:['pipe','pipe','pipe'] }).trim();
+    return execFileSync(file,args,{ env:file==='t3'?tessEnvironment(process.env):process.env, input, encoding:'utf8', timeout, maxBuffer:16e6, stdio:['pipe','pipe','pipe'] }).trim();
   } catch { throw Error(file + ' failed or timed out'); }
 }
 
@@ -48,6 +53,7 @@ export function validateProjects(policy) {
   if (paths.some(path=>typeof path !== 'string' || !isAbsolute(path)) ||
       new Set(paths.map(path=>realpathSync(path))).size !== 2)
     throw Error('Choose distinct absolute author and review project directories');
+  if (readdirSync(policy.reviewProject).length) throw Error('The review project must be empty');
 }
 
 export function tess(policy,run=command) {

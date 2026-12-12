@@ -10,6 +10,7 @@ export function github(policy, dir, api = targetApi, run = command) {
   const {repo,owner} = policy;
   if (!validRepo(repo) || !owner || repo.split('/')[0] !== owner) throw Error('An owner-controlled repository is required');
   const target = repositoryTarget(repo,api);
+  if (target.private) throw Error('A private repository cannot use the hosted review cycle');
   const rules = readReviewConfig(target,api);
   const local = tess(policy,run);
   const get = path => api('repos/'+repo+'/'+path);
@@ -73,18 +74,24 @@ export function github(policy, dir, api = targetApi, run = command) {
       // Keep local instance names and evidence paths off GitHub.
       const body = [marker,'Tess Review','Reviewed: '+pr.head,'Tier: '+pr.tier,'Reviewer: '+reviewer.model,'',
         report.replaceAll('@','@\u200b').replaceAll('<','&lt;'),'','Verdict: '+result].join('\n');
-      if (/\/(?:Users|home|private|Volumes)\/|[\w.+-]+@[\u200b]?[\w.-]+\.[a-z]{2,}/i.test(body) || looksSecret(body) || containsHeldSecret(body))
+      if (/(?:[a-z]:[\\/]|\\\\|\/(?:Users|home|private|Volumes|tmp|var|root|etc|opt|mnt|usr|run|srv|workspace)\/)|[\w.+-]+@[\u200b]?[\w.-]+\.[a-z]{2,}/i.test(body) || looksSecret(body) || containsHeldSecret(body))
         throw Error('Report needs private inspection');
       post('issues/'+pr.number+'/comments',{body});
     },
-    bypass(pr,reason) {
+    bypass(pr,reason,save) {
       if (get('pulls/'+pr.number).head.sha !== pr.head || !this.current(pr)) throw Error('PR changed');
       if (JSON.parse(run('gh',['api','user'])).login!==owner) throw Error('Owner login required');
       if (!this.ci(pr)) throw Error('CI must pass before an exception');
       if (!/^[\w .,()-]{6,90}$/.test(reason) || looksSecret(reason) || containsHeldSecret(reason)) throw Error('A short public reason is required');
+      const key=[pr.number,pr.base,pr.head].join(':');
+      if (!this.current(pr) || !this.ci(pr)) throw Error('PR or CI changed');
+      save({bypassPending:key});
       post('issues/'+pr.number+'/comments',{body:marker+'\nTess Review exception by '+owner+' for '+pr.head+' only.\n'+reason});
       if (!this.current(pr) || !this.ci(pr)) throw Error('PR or CI changed');
+      // The audit comment must exist before a retry may restore the success status.
+      save({bypassPending:null,bypass:key,waiting:true});
       this.status(pr,'success','Owner exception for '+pr.head.slice(0,12));
+      save({waiting:false});
     },
   };
 }

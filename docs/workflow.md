@@ -2,8 +2,6 @@
 
 [Tess Review](tess-review.md) adds a GitHub-hosted review cycle. Use the existing `@tess-review pr` connector with `machine=github` while the automatic workflow is being integrated. The `providers` command only reads provider metadata.
 
-## Existing GitHub connector
-
 ## Choosing a reviewer
 
 Plans only. The agent decides; the job only checks and runs the provider and model in the tag. Nothing is substituted when the chosen model is disallowed, too weak for a sensitive change, out of quota, or from the author’s provider. Antigravity runs on the GitHub-hosted path.
