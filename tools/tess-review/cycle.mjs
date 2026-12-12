@@ -40,14 +40,22 @@ export async function cycle(pr, state, policy, io) {
   const key = [pr.number,pr.base,pr.head].join(':');
   const run = key + ':' + (request?.id ?? 'auto');
   const save = patch => { Object.assign(state, patch); io.save(state); };
+  const requestChanged = () => {
+    const current=io.request(pr);
+    return current?.id!==request?.id || current?.digest!==request?.digest;
+  };
   const publish = (status, reason) => {
     if (!io.current(pr)) return 'superseded';
+    if (status!=='pending' && requestChanged()) {
+      io.status(pr,'pending','Review request changed — post a new tag');
+      return 'superseded';
+    }
     io.status(pr,status,reason);
     return reason;
   };
   async function tryFix(author) {
     if (policy.autoFix === true && !state.sent?.includes(pr.head) && author?.thread && author.thread === state.pendingFix?.thread && pr.sameRepo && pr.tier === 'normal' &&
-        (state.rounds ?? 0) < Math.min(5,policy.maxFixes ?? 2) && io.canFix(pr,author) && io.current(pr)) {
+        (state.rounds ?? 0) < Math.min(5,policy.maxFixes ?? 2) && io.canFix(pr,author) && io.current(pr) && !requestChanged()) {
       // Reserve before sending. A timeout can mean Tess already received the request.
       const report = state.pendingFix.report;
       save({pendingFix:null,rounds:(state.rounds ?? 0)+1, sent:[...(state.sent ?? []),pr.head]});
@@ -109,14 +117,15 @@ export async function cycle(pr, state, policy, io) {
     save({started:false});
     return 'superseded';
   };
+  const invalidateRequest = () => {
+    save({started:false});
+    return publish('pending','Review request changed — post a new tag');
+  };
   try {
     const selected = request?.pick ?? await io.choose(pr, options);
     const reviewer = validatePick(available(), selected);
     if (!io.current(pr)) return superseded();
-    if (request?.digest && io.request(pr)?.digest!==request.digest) {
-      save({started:false});
-      return publish('pending','Review request changed — post a new tag');
-    }
+    if (requestChanged()) return invalidateRequest();
     const reply = await io.review(pr, reviewer, proof);
     const {result,report} = verdict(reply,pr,proof);
     if (!io.current(pr)) return superseded();
@@ -126,6 +135,7 @@ export async function cycle(pr, state, policy, io) {
       return 'superseded';
     }
     if (!io.current(pr)) return superseded();
+    if (requestChanged()) return invalidateRequest();
     io.comment(pr,reviewer,result,report);
     if (result === 'approve') {
       const outcome = publish('success','Approved by independent reviewer');

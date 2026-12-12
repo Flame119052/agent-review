@@ -719,3 +719,40 @@ test('the raw GitHub command preserves trailing spaces and line endings',async()
     assert.equal(command('gh',[]),'line  \n');
   } finally { process.env.PATH=old; rmSync(dir,{recursive:true,force:true}); }
 });
+
+test('tag edits, replacement or deletion during review invalidate the verdict before posting',async()=>{
+  for(const change of ['delete','edit','replace']) {
+    for(const result of ['approve','changes needed']) {
+      const {io,state,events}=fixture();
+      let tag={id:7,digest:'original',pick};
+      io.request=()=>tag;
+      io.review=async()=>{
+        tag=change==='delete'?null:{...tag,id:change==='replace'?8:7,digest:'changed'};
+        return {...answer,verdict:result};
+      };
+      await cycle(pr,state,policy,io);
+      assert.deepEqual(events,['pending','pending']);
+      assert.ok(!state.started && !state.done && !state.pendingFix);
+    }
+  }
+});
+test('a tag removed during comment delivery cannot publish a verdict or trigger a fix',async()=>{
+  for(const result of ['approve','changes needed']) {
+    const {io,state,events}=fixture();
+    io.request=()=>({id:7,digest:'original',pick});
+    io.review=()=>({...answer,verdict:result});
+    io.comment=()=>{io.request=()=>null;};
+    await cycle(pr,state,policy,io);
+    assert.deepEqual(events,['pending','pending']);
+    assert.ok(!state.started && !state.done && !state.pendingFix);
+  }
+});
+test('case aliases cannot hide a nested review room on case-insensitive disks',t=>{
+  const project=mkdtempSync(join(tmpdir(),'TessAuthor-'));
+  t.after(()=>rmSync(project,{recursive:true,force:true}));
+  const alias=project.replace('TessAuthor-','tessauthor-');
+  try { if (statSync(alias).ino!==statSync(project).ino) return t.skip('distinct directories'); }
+  catch(e) { if(e.code==='ENOENT') return t.skip('case-sensitive disk'); throw e; }
+  const reviewProject=mkdtempSync(join(alias,'room-'));
+  assert.throws(()=>validateProjects({project,reviewProject}),/nested/);
+});

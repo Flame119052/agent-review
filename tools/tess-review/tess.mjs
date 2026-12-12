@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { readdirSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
-import { resolve, isAbsolute, relative, sep } from 'node:path';
+import { readdirSync, statSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
+import { resolve, isAbsolute, dirname } from 'node:path';
 import { gateMessage, gateReply, threadModeProblem } from '../review-watch/watch.mjs';
 import { hash } from './cycle.mjs';
 
@@ -55,8 +55,13 @@ export function validateProjects(policy) {
     throw Error('Choose distinct absolute author and review project directories');
   const [project,room]=paths.map(path=>realpathSync(path));
   const contains=(parent,child)=>{
-    const rel=relative(parent,child);
-    return !isAbsolute(rel) && rel!=='..' && !rel.startsWith('..'+sep);
+    // On case-insensitive volumes realpath can preserve different spellings of one directory.
+    const target=statSync(parent,{bigint:true});
+    for (let path=child;;path=dirname(path)) {
+      const dir=statSync(path,{bigint:true});
+      if (dir.dev===target.dev && dir.ino===target.ino) return true;
+      if (dirname(path)===path) return false;
+    }
   };
   if (contains(project,room) || contains(room,project)) throw Error('Projects must be distinct and not nested');
   if (readdirSync(policy.reviewProject).length) throw Error('The review project must be empty');
