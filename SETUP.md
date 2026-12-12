@@ -35,14 +35,13 @@ Use a comma-separated list in `AGENT_ALLOWLIST` if more GitHub accounts may requ
 1. Run `claude setup-token` in a private terminal and paste the plan token into the first prompt below.
 2. Run the Codex login command below to sign in with your ChatGPT plan. The command uploads `CODEX_AUTH_JSON` from a separate login folder.
 3. On the Dell, clone this repository and run the Antigravity commands over SSH so `agy` writes the Google plan login to a file. Copy its file into the hub secret using standard input.
-4. Paste the OpenCode Go, Z.ai coding plan, Nvidia NIM, and Sarvam credentials into their named prompts.
+4. Paste the OpenCode Go, Z.ai coding plan, and Sarvam credentials into their named prompts.
 
 ```sh
 gh secret set CLAUDE_CODE_OAUTH_TOKEN -R "$hub"
 AGENT_REVIEW_REPO="$hub" node tools/codex-ci-login.mjs
 gh secret set OPENCODE_API_KEY -R "$hub"
 gh secret set ZHIPU_API_KEY -R "$hub"
-gh secret set NVIDIA_API_KEY -R "$hub"
 gh secret set SARVAM_API_KEY -R "$hub"
 ```
 
@@ -127,7 +126,6 @@ Keep this table handy when rotating any credential so you know which local tools
 | `AGY_OAUTH_TOKEN` | Dedicated Linux file-based OAuth login via `tools/agy-ci-login.mjs --login` (under `~/.config/*-agy-ci/`) | **Dedicated CI login** (separate from macOS keychain), same Google plan. | Re-run `node tools/agy-ci-login.mjs --login` + `--check` on Linux, then upload with `gh secret set AGY_OAUTH_TOKEN -R Flame119052/agent-review < ...`. Revoking in Google Account stops CI Gemini reviews until re-logged-in. |
 | `OPENCODE_API_KEY` | Copied from local OpenCode credential store (`~/.local/share/opencode/opencode.db`, `opencode-go`) | **Shared** with OpenCode Go on your local machines (and any Cloudflare Worker using the same Go key). | Rotating this key in the OpenCode console requires updating both your local OpenCode login and `gh secret set OPENCODE_API_KEY -R Flame119052/agent-review` (plus any Worker using it). |
 | `ZHIPU_API_KEY` | Copied from local OpenCode credential store (`~/.local/share/opencode/opencode.db`, `zai-coding-plan`) | **Shared** with Z.ai Coding Plan in local OpenCode / ZCode. | Rotating in the Z.ai console requires updating both local OpenCode and `gh secret set ZHIPU_API_KEY -R Flame119052/agent-review`. |
-| `NVIDIA_API_KEY` | Copied from local OpenCode credential store (`~/.local/share/opencode/opencode.db`, `nvidia`) | **Shared** with Nvidia NIM in local OpenCode. | Rotating in the Nvidia console requires updating both local OpenCode and `gh secret set NVIDIA_API_KEY -R Flame119052/agent-review`. |
 | `SARVAM_API_KEY` | Copied from local OpenCode config (`~/.config/opencode/opencode.jsonc`, `sarvam`) | **Shared** with Sarvam in local OpenCode. | Rotating in the Sarvam console requires updating both `~/.config/opencode/opencode.jsonc` and `gh secret set SARVAM_API_KEY -R Flame119052/agent-review`. |
 | `REVIEW_TARGET_TOKEN` | Fine-grained GitHub PAT (all repos: Actions/Contents read; Issues/PRs read-write) | **Hub-only** | Regenerate/replace in GitHub Developer Settings, then `gh secret set REVIEW_TARGET_TOKEN -R Flame119052/agent-review`. |
 | `CODEX_SECRET_ROTATOR_TOKEN` | Fine-grained GitHub PAT (`agent-review` only: Actions read, Secrets read-write; stored in `main`-only `codex-refresh` env) | **Hub-only** | Regenerate/replace in GitHub Developer Settings, then `gh secret set CODEX_SECRET_ROTATOR_TOKEN -R Flame119052/agent-review --env codex-refresh`. |

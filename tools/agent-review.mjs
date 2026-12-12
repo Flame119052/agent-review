@@ -43,7 +43,7 @@ const providerDetails = {
 export const providerKeys = {
   claude: ['CLAUDE_CODE_OAUTH_TOKEN'],
   codex: ['CODEX_AUTH_JSON'],
-  opencode: ['OPENCODE_API_KEY', 'ZHIPU_API_KEY', 'NVIDIA_API_KEY', 'SARVAM_API_KEY'],
+  opencode: ['OPENCODE_API_KEY', 'ZHIPU_API_KEY', 'SARVAM_API_KEY'],
   antigravity: ['AGY_OAUTH_TOKEN'],
 };
 
@@ -54,12 +54,12 @@ export const opencodeConnectorKey = {
   'opencode/': null,
   'opencode-go/': 'OPENCODE_API_KEY',
   'zai-coding-plan/': 'ZHIPU_API_KEY',
-  'nvidia/': 'NVIDIA_API_KEY',
   'sarvam/': 'SARVAM_API_KEY',
 };
 
 export function opencodeKeyForModel(model) {
   const id = String(model || '');
+  if (/nvidia|nemotron/i.test(id)) throw new Error('This reviewer is disabled');
   const prefixes = Object.keys(opencodeConnectorKey)
     .filter((prefix) => id.startsWith(prefix))
     .sort((left, right) => right.length - left.length);
@@ -2492,7 +2492,7 @@ export function looksSecret(text) {
 
 // The patterns above only know some key shapes. Provider keys (OpenCode, Cursor, Codex) have their own, so also refuse
 // any review that quotes the value of a key this job is holding, GH_TOKEN included.
-export const heldSecretNames = ['GH_TOKEN', 'GITHUB_TOKEN', ...Object.values(providerKeys).flat()];
+export const heldSecretNames = ['NVIDIA_API_KEY', 'GH_TOKEN', 'GITHUB_TOKEN', ...Object.values(providerKeys).flat()];
 
 export function heldSecrets(env = process.env) {
   const values = [];
@@ -2563,11 +2563,37 @@ export function sanitizeLine(text) {
     .trim();
 }
 
+// OpenCode prints its agent and model before any error. Later lines can include private
+// paths, request bodies or credentials, so publish only a fixed category.
+function openCodeFailure(detail) {
+  if (!detail.trim()) return 'OpenCode printed only its startup banner';
+  const categories = [
+    [/\b401\b|unauthorized|invalid api key|authentication failed/i, 'provider authentication failed'],
+    [/\b403\b|forbidden/i, 'provider denied access'],
+    [/\b429\b|too many requests/i, 'provider rate limit'],
+    [/model (?:not found|unavailable)|unknown model|ProviderModelNotFound/i, 'model unavailable'],
+    [/context (?:window|length)|too many tokens|prompt is too long/i, 'request exceeds model context'],
+    [/ECONNRESET|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|failed to fetch/i, 'provider connection failed'],
+    [/EROFS|EACCES|read-only file system|SQLITE_READONLY/i, 'filesystem access failed'],
+    [/invalid config|configuration is invalid|configinvalid/i, 'OpenCode configuration rejected'],
+    [/\b5\d\d\b/, 'provider service error'],
+    [/\b4\d\d\b/, 'provider rejected request'],
+  ];
+  return categories.find(([pattern]) => pattern.test(detail))?.[1] || 'unclassified OpenCode error';
+}
+
 export function failureSummary(result, env = process.env) {
-  const line = String(result?.stderr || '').split('\n')
-    .map((entry) => sanitizeLine(redactText(entry, env)))
-    .find(Boolean) || 'no message on stderr';
-  return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+  const entries = String(result?.stderr || '').split('\n');
+  for (const [index, entry] of entries.entries()) {
+    const line = sanitizeLine(redactText(entry, env));
+    if (!line) continue;
+    if (/^>\s+tess-reviewer(?:\s|$)/.test(line)) {
+      const detail = entries.slice(index + 1, index + 17).join('\n').slice(0, 8192);
+      return openCodeFailure(sanitizeLine(detail));
+    }
+    return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+  }
+  return 'no message on stderr';
 }
 
 // The workflow's last step and this script would otherwise both comment on the same failure. A successful post leaves
